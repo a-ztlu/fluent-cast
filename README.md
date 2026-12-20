@@ -1,0 +1,121 @@
+# ReplayCast
+
+An open-source Windows gameplay recorder and **Instant Replay** app built with **Rust** and **GPUI**, styled with a compact **Fluent Design 2 / WinUI 3** interface.
+
+## Features
+
+- **Unified Single-Encoder Pipeline**
+  - **Regular Recording:** Streams crash-safe MPEG-TS to disk and fast-remuxes (`-c copy -movflags +faststart`) into `Recordings/rec_<timestamp>.mp4` on stop.
+  - **Instant Replay:** Continuously encodes into a GOP-aligned RAM ring buffer (`15s` / `20s` / `30s` / `60s` / `120s`) and saves snapshots into `Replays/replay_<timestamp>.mp4` without interrupting capture.
+  - Run both modes **simultaneously** off a single GPU encoding session.
+- **Live WASAPI Audio Capture (`cpal`)**
+  - Toggle **System Sound** and **Microphone** independently (`Both`, `System Only`, `Mic Only`, or `None`) while running.
+  - Mixed to 48 kHz stereo `s16le` PCM over a Windows Named Pipe (`\\.\pipe\replay_cast_audio_*`) with silence padding so silent audio never stalls A/V sync.
+  - Built-in collapsible **Audio Test** panel with live smoothed RMS level meters.
+- **Native Windows Graphics Capture (`windows-capture`)**
+  - Uses Windows Graphics Capture (WGC) with multi-monitor selection, cursor capture, configurable FPS (`30` / `60`), and video bitrate (`8` / `15` / `25` Mbps).
+- **Auto-Probed Hardware H.264 Encoding (`ffmpeg`)**
+  - Picks the best available encoder at startup: `h264_nvenc` → `h264_amf` → `h264_qsv` → `h264_mf` → `libx264`.
+- **Fluent Design 2 / WinUI 3 Interface (`gpui 0.2.2`)**
+  - Compact two-page portrait layout (**Main** & **Settings**) with translucent Mica/Acrylic backdrop, custom titlebar (Minimize & Close only), `System` / `Dark` / `Light` theme support, and **English / 简体中文** localization (auto-detects Windows display language on first launch).
+  - Inner clockwise blue progress ring around the Instant Replay tile starting at the top-left corner.
+  - Functional floating WinUI dropdown menus, 5-stop Replay Length timeline, and smooth eased transitions.
+  - **Recent Clips:** Click a clip card to open the `.mp4` directly in your default player, or click the folder button to reveal it in Explorer.
+  - Embedded official **Microsoft Fluent UI System Icons** (no external icon files needed at runtime).
+- **Customizable Global Hotkeys & Persistent Settings**
+  - Rebind all 4 global shortcuts live in **Settings → Hotkeys** (with conflict detection, registration failure warnings, and **Reset defaults**).
+  - All preferences are saved atomically to JSON on every change and on exit.
+
+## Default Global Hotkeys
+
+| Default Hotkey | Action |
+| :--- | :--- |
+| `Alt+Z` | Open / Hide ReplayCast window |
+| `Alt+F8` | Enable / Disable Instant Replay |
+| `Alt+F9` | Start / Stop Regular Recording |
+| `Alt+F10` | Save Instant Replay snapshot |
+
+All shortcuts can be rebound in **Settings → Hotkeys** to any `Ctrl` / `Alt` / `Shift` combination or standalone function key (`F1`–`F12`).
+
+## Architecture
+
+```text
+  Windows Graphics Capture (BGRA frames) ──► stdin ─────┐
+                                                         ├──► FFmpeg (H.264 HW + AAC → MPEG-TS)
+  WASAPI Loopback + Mic (48 kHz s16le) ──► Named Pipe ──┘              │
+                                                                       ▼
+                                                                 TsDemuxer (PAT/PMT + GOPs)
+                                                                   │               │
+                                                                   ▼               ▼
+                                                           File Sink (.ts)   ReplayRingBuffer (RAM)
+                                                                   │               │
+                                                                   ▼               ▼
+                                                        FFmpeg -c copy      FFmpeg -c copy
+                                                          (.mp4 file)         (.mp4 file)
+```
+
+## Project Structure
+
+```text
+src/
+├── main.rs                 # GPUI bootstrap, Acrylic/Mica window setup, Win32 style tweaks
+├── engine/
+│   ├── mod.rs              # RecorderEngine orchestration, shared capture/encode fan-out
+│   ├── audio.rs            # WASAPI loopback + mic capture, resampling, mixer, RMS meters
+│   ├── video.rs            # WGC monitor enumeration and BGRA frame capture
+│   ├── encoder.rs          # FFmpeg hardware encoder probing and Named Pipe audio server
+│   ├── mpegts.rs           # Incremental 188-byte MPEG-TS parser and GOP segmenter
+│   ├── ring_buffer.rs      # GOP-aligned rolling RAM ring buffer for Instant Replay
+│   ├── remux.rs            # Fast zero-re-encode MPEG-TS → MP4 remuxer
+│   ├── hotkeys.rs          # Global Win32 RegisterHotKey thread, live reload, conflict checks
+│   └── settings.rs         # Atomic JSON persistence and sanitization
+└── ui/
+    ├── mod.rs              # ReplayApp view, lifecycle hooks, smart polling, animations
+    ├── components.rs       # Reusable RenderOnce Fluent 2 / WinUI 3 components
+    ├── titlebar.rs         # Custom 36px Mica/Acrylic titlebar and caption buttons
+    ├── main_page.rs        # Main page tiles, progress ring, Recent Clips, Info panel
+    ├── settings_page.rs    # Settings page, dropdowns, Replay Length, Hotkeys
+    ├── i18n.rs             # English and Simplified Chinese (简体中文) string tables
+    ├── theme.rs            # System / Dark / Light Fluent 2 color tokens
+    └── icons.rs            # Embedded Fluent UI System Icon SVG asset registry
+```
+
+## Prerequisites
+
+- **Windows 10/11**
+- **`ffmpeg`** and **`ffprobe`** available on `PATH`
+- **Rust toolchain**:
+  - `stable-x86_64-pc-windows-gnu` with MinGW (e.g. `$env:USERPROFILE\scoop\apps\mingw\current\bin` on `PATH`), **or**
+  - `stable-x86_64-pc-windows-msvc` with the Windows 10/11 SDK installed via Visual Studio Installer.
+
+## Build, Run & Test
+
+Using the GNU toolchain + Scoop MinGW:
+
+```powershell
+$env:PATH = "$env:USERPROFILE\scoop\apps\mingw\current\bin;$env:PATH"
+
+# Run in release-optimized mode (compiles HLSL shaders at runtime via d3dcompiler_47.dll)
+cargo +stable-x86_64-pc-windows-gnu run --profile release-nofxc
+
+# Build the executable
+cargo +stable-x86_64-pc-windows-gnu build --profile release-nofxc
+
+# Run unit & integration tests
+cargo +stable-x86_64-pc-windows-gnu test --offline
+```
+
+> **Note on `fxc.exe` / Windows SDK:** `gpui 0.2.2` uses `fxc.exe` from the Windows 10/11 SDK to precompile HLSL shaders for a standard `--release` build. The `release-nofxc` profile keeps full release optimizations while compiling shaders at runtime via `d3dcompiler_47.dll`. If the Windows SDK is installed (and `fxc.exe` is on `PATH` or set via `GPUI_FXC_PATH`), you can also build with `--release`.
+
+## Configuration & Output Paths
+
+- **Settings file:** `%APPDATA%\ReplayCast\config\settings.json`
+- **Default output folder:** `%USERPROFILE%\Videos\ReplayCast\{Recordings,Replays}\` (changeable in **Settings → Output Folder**)
+
+## Third-Party Credits
+
+- **[GPUI](https://github.com/zed-industries/zed)** — GPU-accelerated UI framework
+- **[windows-capture](https://github.com/NiiightmareXD/windows-capture)** — Windows Graphics Capture bindings
+- **[cpal](https://github.com/RustAudio/cpal)** — Cross-platform audio I/O (WASAPI backend)
+- **[FFmpeg](https://ffmpeg.org/)** — Hardware H.264/AAC encoding and fast MP4 remuxing
+- **[Microsoft Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons)** — UI icons (MIT License)

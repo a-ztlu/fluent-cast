@@ -1,0 +1,347 @@
+//! Reusable WinUI 3 / Fluent Design 2 GPUI components implemented with
+//! `#[derive(IntoElement)]` and `RenderOnce`. Keeps per-frame element trees
+//! clean and avoids passing entity contexts into stateless visual controls.
+
+use gpui::{
+    div, prelude::*, px, relative, AnyElement, App, ClickEvent, ElementId, FontWeight,
+    IntoElement, SharedString, Window,
+};
+
+use super::i18n::Strings;
+use super::icons::{fluent_icon, ICON_CHEVRON_DOWN, ICON_CHEVRON_UP};
+use super::theme::FluentTheme;
+use super::{lerp_rgba, smoothstep};
+
+type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+
+#[derive(IntoElement)]
+pub struct SectionHeading {
+    title: &'static str,
+    theme: FluentTheme,
+}
+
+impl SectionHeading {
+    pub fn new(title: &'static str, theme: FluentTheme) -> Self {
+        Self { title, theme }
+    }
+}
+
+impl RenderOnce for SectionHeading {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        div()
+            .pb_1()
+            .text_sm()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(self.theme.text_primary)
+            .child(self.title)
+    }
+}
+
+/// Production WinUI 3 `SettingsCard` with bare 20px Fluent outline icon.
+#[derive(IntoElement)]
+pub struct SettingsCard {
+    icon_path: &'static str,
+    title: &'static str,
+    description: SharedString,
+    theme: FluentTheme,
+    control: AnyElement,
+}
+
+impl SettingsCard {
+    pub fn new(
+        icon_path: &'static str,
+        title: &'static str,
+        description: impl Into<SharedString>,
+        theme: FluentTheme,
+        control: impl IntoElement,
+    ) -> Self {
+        Self {
+            icon_path,
+            title,
+            description: description.into(),
+            theme,
+            control: control.into_any_element(),
+        }
+    }
+}
+
+impl RenderOnce for SettingsCard {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let t = self.theme;
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .px_3()
+            .py_3()
+            .rounded_md()
+            .bg(t.card_bg)
+            .border_1()
+            .border_color(t.card_border)
+            .hover(|s| s.bg(t.card_bg_hover))
+            .child(
+                div()
+                    .flex_1()
+                    .overflow_hidden()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .child(fluent_icon(self.icon_path, 20.0, t.accent))
+                    .child(
+                        div()
+                            .flex_1()
+                            .overflow_hidden()
+                            .flex()
+                            .flex_col()
+                            .gap_0p5()
+                            .child(
+                                div()
+                                    .text_size(px(13.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(t.text_primary)
+                                    .child(self.title),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(t.text_tertiary)
+                                    .truncate()
+                                    .child(self.description),
+                            ),
+                    ),
+            )
+            .child(self.control)
+    }
+}
+
+#[derive(IntoElement)]
+pub struct ToggleSwitch {
+    id: ElementId,
+    on: bool,
+    anim: f32,
+    strings: &'static Strings,
+    theme: FluentTheme,
+    on_click: Option<ClickHandler>,
+}
+
+impl ToggleSwitch {
+    pub fn new(
+        id: impl Into<ElementId>,
+        on: bool,
+        anim: f32,
+        strings: &'static Strings,
+        theme: FluentTheme,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            on,
+            anim,
+            strings,
+            theme,
+            on_click: None,
+        }
+    }
+
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some(Box::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for ToggleSwitch {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let t = self.theme;
+        let eased = smoothstep(self.anim);
+        let track_bg = lerp_rgba(gpui::rgba(0x00000000), t.accent, eased);
+        let track_border = lerp_rgba(t.toggle_off_border, t.accent, eased);
+        let thumb_bg = lerp_rgba(t.toggle_off_thumb, t.text_on_accent, eased);
+
+        div()
+            .id(self.id)
+            .cursor_pointer()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(t.text_secondary)
+                    .child(if self.on {
+                        self.strings.on
+                    } else {
+                        self.strings.off
+                    }),
+            )
+            .child(
+                div()
+                    .w(px(40.0))
+                    .h(px(20.0))
+                    .px(px(3.0))
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_start()
+                    .bg(track_bg)
+                    .border_1()
+                    .border_color(track_border)
+                    .child(
+                        div()
+                            .ml(px(eased * 20.0))
+                            .size(px(12.0))
+                            .rounded_full()
+                            .bg(thumb_bg),
+                    ),
+            )
+            .when_some(self.on_click, |el, handler| {
+                el.on_click(move |event, window, cx| handler(event, window, cx))
+            })
+    }
+}
+
+#[derive(IntoElement)]
+pub struct ComboButton {
+    id: ElementId,
+    label: SharedString,
+    is_open: bool,
+    theme: FluentTheme,
+    on_click: Option<ClickHandler>,
+}
+
+impl ComboButton {
+    pub fn new(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        is_open: bool,
+        theme: FluentTheme,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            is_open,
+            theme,
+            on_click: None,
+        }
+    }
+
+    pub fn on_click(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some(Box::new(handler));
+        self
+    }
+}
+
+impl RenderOnce for ComboButton {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let t = self.theme;
+        div()
+            .id(self.id)
+            .cursor_pointer()
+            .px_3()
+            .py_1p5()
+            .rounded_sm()
+            .bg(if self.is_open {
+                t.control_bg_hover
+            } else {
+                t.control_bg
+            })
+            .border_1()
+            .border_color(if self.is_open {
+                t.accent
+            } else {
+                t.control_border
+            })
+            .hover(|s| s.bg(t.control_bg_hover))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(t.text_primary)
+            .child(self.label)
+            .child(fluent_icon(
+                if self.is_open {
+                    ICON_CHEVRON_UP
+                } else {
+                    ICON_CHEVRON_DOWN
+                },
+                12.0,
+                t.text_secondary,
+            ))
+            .when_some(self.on_click, |el, handler| {
+                el.on_click(move |event, window, cx| handler(event, window, cx))
+            })
+    }
+}
+
+#[derive(IntoElement)]
+pub struct AudioMeterRow {
+    label: &'static str,
+    smoothed_fill: f32,
+    enabled: bool,
+    theme: FluentTheme,
+}
+
+impl AudioMeterRow {
+    pub fn new(label: &'static str, smoothed_fill: f32, enabled: bool, theme: FluentTheme) -> Self {
+        Self {
+            label,
+            smoothed_fill,
+            enabled,
+            theme,
+        }
+    }
+}
+
+impl RenderOnce for AudioMeterRow {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let t = self.theme;
+        let fill = self.smoothed_fill.clamp(0.0, 1.0);
+
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_3()
+            .child(
+                div()
+                    .w(px(76.0))
+                    .text_xs()
+                    .text_color(if self.enabled {
+                        t.text_secondary
+                    } else {
+                        t.text_tertiary
+                    })
+                    .child(self.label),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .h(px(4.0))
+                    .rounded_full()
+                    .bg(t.track_bg)
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .h_full()
+                            .w(relative(fill))
+                            .rounded_full()
+                            .bg(if self.enabled {
+                                t.accent
+                            } else {
+                                t.text_tertiary
+                            }),
+                    ),
+            )
+    }
+}

@@ -1,0 +1,158 @@
+//! Embedded SVG icon registry (`EmbeddedAssets`) implementing GPUI's
+//! `AssetSource`. Bundles 24 official MIT-licensed Microsoft Fluent UI System
+//! Icons and crisp titlebar glyphs directly into the executable and provides
+//! the `fluent_icon` rendering helper.
+
+use std::borrow::Cow;
+
+use anyhow::Result;
+use gpui::{px, svg, AssetSource, IntoElement, Rgba, SharedString, Styled};
+
+pub const ICON_VIDEO: &str = "icons/video.svg";
+pub const ICON_RECORD: &str = "icons/record.svg";
+pub const ICON_RECORD_STOP: &str = "icons/record_stop.svg";
+pub const ICON_HISTORY: &str = "icons/history.svg";
+pub const ICON_SAVE: &str = "icons/save.svg";
+pub const ICON_TIMER: &str = "icons/timer.svg";
+pub const ICON_SPEAKER: &str = "icons/speaker.svg";
+pub const ICON_MIC: &str = "icons/mic.svg";
+pub const ICON_TOP_SPEED: &str = "icons/top_speed.svg";
+pub const ICON_OPTIONS: &str = "icons/options.svg";
+pub const ICON_DESKTOP: &str = "icons/desktop.svg";
+pub const ICON_DEVELOPER_BOARD: &str = "icons/developer_board.svg";
+pub const ICON_VIDEO_CLIP: &str = "icons/video_clip.svg";
+pub const ICON_FOLDER: &str = "icons/folder.svg";
+pub const ICON_DARK_THEME: &str = "icons/dark_theme.svg";
+pub const ICON_SETTINGS: &str = "icons/settings.svg";
+pub const ICON_INFO: &str = "icons/info.svg";
+pub const ICON_GLOBE: &str = "icons/globe.svg";
+pub const ICON_KEYBOARD: &str = "icons/keyboard.svg";
+pub const ICON_CHEVRON_DOWN: &str = "icons/chevron_down.svg";
+pub const ICON_CHEVRON_UP: &str = "icons/chevron_up.svg";
+pub const ICON_CHEVRON_LEFT: &str = "icons/chevron_left.svg";
+pub const ICON_WIN_MIN: &str = "icons/win_min.svg";
+pub const ICON_WIN_CLOSE: &str = "icons/win_close.svg";
+
+const ALL_ICONS: &[(&str, &[u8])] = &[
+    (ICON_VIDEO, include_bytes!("../../assets/icons/video.svg")),
+    (ICON_RECORD, include_bytes!("../../assets/icons/record.svg")),
+    (
+        ICON_RECORD_STOP,
+        include_bytes!("../../assets/icons/record_stop.svg"),
+    ),
+    (
+        ICON_HISTORY,
+        include_bytes!("../../assets/icons/history.svg"),
+    ),
+    (ICON_SAVE, include_bytes!("../../assets/icons/save.svg")),
+    (ICON_TIMER, include_bytes!("../../assets/icons/timer.svg")),
+    (
+        ICON_SPEAKER,
+        include_bytes!("../../assets/icons/speaker.svg"),
+    ),
+    (ICON_MIC, include_bytes!("../../assets/icons/mic.svg")),
+    (
+        ICON_TOP_SPEED,
+        include_bytes!("../../assets/icons/top_speed.svg"),
+    ),
+    (
+        ICON_OPTIONS,
+        include_bytes!("../../assets/icons/options.svg"),
+    ),
+    (
+        ICON_DESKTOP,
+        include_bytes!("../../assets/icons/desktop.svg"),
+    ),
+    (
+        ICON_DEVELOPER_BOARD,
+        include_bytes!("../../assets/icons/developer_board.svg"),
+    ),
+    (
+        ICON_VIDEO_CLIP,
+        include_bytes!("../../assets/icons/video_clip.svg"),
+    ),
+    (ICON_FOLDER, include_bytes!("../../assets/icons/folder.svg")),
+    (
+        ICON_DARK_THEME,
+        include_bytes!("../../assets/icons/dark_theme.svg"),
+    ),
+    (
+        ICON_SETTINGS,
+        include_bytes!("../../assets/icons/settings.svg"),
+    ),
+    (ICON_INFO, include_bytes!("../../assets/icons/info.svg")),
+    (ICON_GLOBE, include_bytes!("../../assets/icons/globe.svg")),
+    (
+        ICON_KEYBOARD,
+        include_bytes!("../../assets/icons/keyboard.svg"),
+    ),
+    (
+        ICON_CHEVRON_DOWN,
+        include_bytes!("../../assets/icons/chevron_down.svg"),
+    ),
+    (
+        ICON_CHEVRON_UP,
+        include_bytes!("../../assets/icons/chevron_up.svg"),
+    ),
+    (
+        ICON_CHEVRON_LEFT,
+        include_bytes!("../../assets/icons/chevron_left.svg"),
+    ),
+    (
+        ICON_WIN_MIN,
+        include_bytes!("../../assets/icons/win_min.svg"),
+    ),
+    (
+        ICON_WIN_CLOSE,
+        include_bytes!("../../assets/icons/win_close.svg"),
+    ),
+];
+
+/// Embeds all Fluent UI System Icon SVGs directly inside `replay-cast.exe`.
+pub struct EmbeddedAssets;
+
+impl AssetSource for EmbeddedAssets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        Ok(ALL_ICONS
+            .iter()
+            .find(|(icon_path, _)| *icon_path == path)
+            .map(|(_, bytes)| Cow::Borrowed(*bytes)))
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        if path.is_empty() || path == "icons" || path == "icons/" {
+            Ok(ALL_ICONS
+                .iter()
+                .map(|(icon_path, _)| SharedString::from(*icon_path))
+                .collect())
+        } else {
+            Ok(Vec::new())
+        }
+    }
+}
+
+/// Renders a crisp, theme-tinted Fluent UI SVG icon at `size_px`.
+pub fn fluent_icon(path: &'static str, size_px: f32, color: Rgba) -> impl IntoElement {
+    svg().path(path).size(px(size_px)).text_color(color)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_embedded_svg_icons_load_valid_xml() {
+        let assets = EmbeddedAssets;
+        assert_eq!(ALL_ICONS.len(), 24);
+        for (path, _) in ALL_ICONS {
+            let bytes = assets
+                .load(path)
+                .expect("asset load ok")
+                .unwrap_or_else(|| panic!("missing icon asset: {path}"));
+            let text = std::str::from_utf8(&bytes).expect("icon utf-8");
+            assert!(text.contains("<svg"), "missing <svg in {path}");
+            assert!(text.contains("</svg>"), "missing </svg> in {path}");
+        }
+        assert_eq!(assets.list("icons").expect("list ok").len(), 24);
+    }
+}

@@ -1,0 +1,310 @@
+//! UI localization string tables (`EN`, `ZH_CN`) for English and Simplified
+//! Chinese. Provides static labels, enum display helpers, and formatted status
+//! strings resolved from the active `Language` setting.
+
+use crate::engine::hotkeys::HotkeySlot;
+use crate::engine::settings::{Language, ThemeMode};
+use crate::engine::ClipKind;
+
+pub struct Strings {
+    // Main page
+    pub ready: &'static str,
+    pub record: &'static str,
+    pub stop: &'static str,
+    pub instant_replay_line1: &'static str,
+    pub instant_replay_line2: Option<&'static str>,
+    pub recent_clips: &'static str,
+    pub no_clips_yet: &'static str,
+    pub open_folder: &'static str,
+    pub about_title: &'static str,
+    pub open: &'static str,
+    pub change: &'static str,
+    // Settings header & sections
+    pub settings: &'static str,
+    pub section_audio: &'static str,
+    pub section_replay_length: &'static str,
+    pub section_video_appearance: &'static str,
+    pub section_hotkeys: &'static str,
+    // Audio settings
+    pub system_audio: &'static str,
+    pub system_audio_desc: &'static str,
+    pub microphone: &'static str,
+    pub microphone_desc: &'static str,
+    pub audio_test: &'static str,
+    pub audio_test_desc: &'static str,
+    // Video & appearance settings
+    pub frame_rate: &'static str,
+    pub frame_rate_desc: &'static str,
+    pub video_bitrate: &'static str,
+    pub video_bitrate_desc: &'static str,
+    pub display: &'static str,
+    pub primary_display: &'static str,
+    pub primary_short: &'static str,
+    pub theme: &'static str,
+    pub theme_desc: &'static str,
+    pub theme_system: &'static str,
+    pub theme_dark: &'static str,
+    pub theme_light: &'static str,
+    pub language: &'static str,
+    pub language_desc: &'static str,
+    pub hardware_encoder: &'static str,
+    pub hardware_encoder_desc: &'static str,
+    pub output_folder: &'static str,
+    pub select_output_folder_prompt: &'static str,
+    // Hotkeys settings
+    pub reset_defaults: &'static str,
+    pub press_keys: &'static str,
+    pub hotkey_open_app: &'static str,
+    pub hotkey_open_app_desc: &'static str,
+    pub hotkey_replay: &'static str,
+    pub hotkey_replay_desc: &'static str,
+    pub hotkey_record: &'static str,
+    pub hotkey_record_desc: &'static str,
+    pub hotkey_save: &'static str,
+    pub hotkey_save_desc: &'static str,
+    pub hotkey_cancelled: &'static str,
+    pub hotkey_need_modifier: &'static str,
+    // Generic controls / badges
+    pub on: &'static str,
+    pub off: &'static str,
+    pub badge_rec: &'static str,
+    pub badge_replay: &'static str,
+    // Format mode flag
+    pub is_zh: bool,
+}
+
+pub const EN: Strings = Strings {
+    ready: "Ready",
+    record: "Record",
+    stop: "Stop",
+    instant_replay_line1: "Instant",
+    instant_replay_line2: Some("Replay"),
+    recent_clips: "Recent Clips",
+    no_clips_yet: "No clips yet",
+    open_folder: "Open folder",
+    about_title: "About ReplayCast",
+    open: "Open",
+    change: "Change",
+    settings: "Settings",
+    section_audio: "Audio",
+    section_replay_length: "Replay Length",
+    section_video_appearance: "Video & Appearance",
+    section_hotkeys: "Hotkeys",
+    system_audio: "System",
+    system_audio_desc: "Capture desktop and game audio",
+    microphone: "Microphone",
+    microphone_desc: "Capture default microphone input",
+    audio_test: "Audio Test",
+    audio_test_desc: "Monitor live input levels",
+    frame_rate: "Frame Rate",
+    frame_rate_desc: "Applies on next capture session",
+    video_bitrate: "Video Bitrate",
+    video_bitrate_desc: "Sharpness vs. RAM buffer size",
+    display: "Display",
+    primary_display: "Primary Display",
+    primary_short: "Primary",
+    theme: "Theme",
+    theme_desc: "Choose appearance mode",
+    theme_system: "System",
+    theme_dark: "Dark",
+    theme_light: "Light",
+    language: "Language",
+    language_desc: "Select interface display language",
+    hardware_encoder: "Hardware Encoder",
+    hardware_encoder_desc: "Auto-detected low-latency H.264",
+    output_folder: "Output Folder",
+    select_output_folder_prompt: "Select ReplayCast Output Folder",
+    reset_defaults: "Reset defaults",
+    press_keys: "Press keys...",
+    hotkey_open_app: "Open / Hide App",
+    hotkey_open_app_desc: "Bring ReplayCast to front or minimize",
+    hotkey_replay: "Instant Replay",
+    hotkey_replay_desc: "Arm or disarm rolling replay buffer",
+    hotkey_record: "Record",
+    hotkey_record_desc: "Start or stop regular recording",
+    hotkey_save: "Save Replay",
+    hotkey_save_desc: "Save buffered gameplay clip",
+    hotkey_cancelled: "Hotkey change cancelled",
+    hotkey_need_modifier: "Include Ctrl, Alt, Shift, or use F1–F12",
+    on: "On",
+    off: "Off",
+    badge_rec: "REC",
+    badge_replay: "REPLAY",
+    is_zh: false,
+};
+
+pub const ZH_CN: Strings = Strings {
+    ready: "就绪",
+    record: "录制",
+    stop: "停止",
+    instant_replay_line1: "即时回放",
+    instant_replay_line2: None,
+    recent_clips: "最近片段",
+    no_clips_yet: "暂无片段",
+    open_folder: "打开目录",
+    about_title: "关于 ReplayCast",
+    open: "打开",
+    change: "更改",
+    settings: "设置",
+    section_audio: "音频",
+    section_replay_length: "回放时长",
+    section_video_appearance: "视频与外观",
+    section_hotkeys: "快捷键",
+    system_audio: "系统声音",
+    system_audio_desc: "捕获桌面与游戏音频",
+    microphone: "麦克风",
+    microphone_desc: "捕获默认麦克风输入",
+    audio_test: "音频测试",
+    audio_test_desc: "实时监控输入电平",
+    frame_rate: "帧率",
+    frame_rate_desc: "下次开始捕获时生效",
+    video_bitrate: "视频码率",
+    video_bitrate_desc: "画质与内存占用平衡",
+    display: "显示器",
+    primary_display: "主显示器",
+    primary_short: "主屏",
+    theme: "主题",
+    theme_desc: "选择应用显示外观",
+    theme_system: "跟随系统",
+    theme_dark: "深色",
+    theme_light: "浅色",
+    language: "界面语言",
+    language_desc: "选择应用界面显示语言",
+    hardware_encoder: "硬件编码器",
+    hardware_encoder_desc: "自动检测的低延迟 H.264",
+    output_folder: "保存目录",
+    select_output_folder_prompt: "选择 ReplayCast 保存目录",
+    reset_defaults: "恢复默认",
+    press_keys: "请按键...",
+    hotkey_open_app: "显示 / 隐藏窗口",
+    hotkey_open_app_desc: "唤出 ReplayCast 或最小化窗口",
+    hotkey_replay: "即时回放",
+    hotkey_replay_desc: "开启或关闭内存回放缓存",
+    hotkey_record: "开始 / 停止录制",
+    hotkey_record_desc: "启动或结束常规录屏",
+    hotkey_save: "保存回放",
+    hotkey_save_desc: "保存当前缓存的游戏片段",
+    hotkey_cancelled: "已取消修改快捷键",
+    hotkey_need_modifier: "请搭配 Ctrl、Alt、Shift 或使用 F1–F12",
+    on: "开",
+    off: "关",
+    badge_rec: "录制",
+    badge_replay: "回放",
+    is_zh: true,
+};
+
+impl Strings {
+    pub const fn for_language(lang: Language) -> &'static Self {
+        match lang {
+            Language::English => &EN,
+            Language::SimplifiedChinese => &ZH_CN,
+        }
+    }
+
+    pub fn theme_label(&self, mode: ThemeMode) -> &'static str {
+        match mode {
+            ThemeMode::System => self.theme_system,
+            ThemeMode::Dark => self.theme_dark,
+            ThemeMode::Light => self.theme_light,
+        }
+    }
+
+    pub fn clip_kind_label(&self, kind: ClipKind) -> &'static str {
+        match kind {
+            ClipKind::Recording => self.badge_rec,
+            ClipKind::Replay => self.badge_replay,
+        }
+    }
+
+    pub fn hotkey_slot_label(&self, slot: HotkeySlot) -> &'static str {
+        match slot {
+            HotkeySlot::OpenApp => self.hotkey_open_app,
+            HotkeySlot::ToggleReplay => self.hotkey_replay,
+            HotkeySlot::ToggleRecording => self.hotkey_record,
+            HotkeySlot::SaveReplay => self.hotkey_save,
+        }
+    }
+
+    pub fn save_replay_bar(&self, buffered_secs: f32, hotkey: &str) -> String {
+        if self.is_zh {
+            format!("保存回放 ({buffered_secs:.0}秒) • {hotkey}")
+        } else {
+            format!("Save Replay ({buffered_secs:.0}s) • {hotkey}")
+        }
+    }
+
+    pub fn status_rec_and_replay(
+        &self,
+        elapsed: &str,
+        buffered_secs: f32,
+        duration_secs: u64,
+    ) -> String {
+        if self.is_zh {
+            format!("录制 {elapsed} • 回放 {buffered_secs:.0}s/{duration_secs}s")
+        } else {
+            format!("Rec {elapsed} • Replay {buffered_secs:.0}s/{duration_secs}s")
+        }
+    }
+
+    pub fn status_recording(&self, elapsed: &str) -> String {
+        if self.is_zh {
+            format!("正在录制 • {elapsed}")
+        } else {
+            format!("Recording • {elapsed}")
+        }
+    }
+
+    pub fn status_replay_armed(&self, buffered_secs: f32, duration_secs: u64) -> String {
+        if self.is_zh {
+            format!("回放就绪 • {buffered_secs:.0}s / {duration_secs}s")
+        } else {
+            format!("Replay Armed • {buffered_secs:.0}s / {duration_secs}s")
+        }
+    }
+
+    pub fn info_hotkeys_summary(&self, open: &str, replay: &str, rec: &str, save: &str) -> String {
+        if self.is_zh {
+            format!("{open} 窗口  •  {replay} 回放  •  {rec} 录制  •  {save} 保存")
+        } else {
+            format!("{open} App  •  {replay} Replay  •  {rec} Rec  •  {save} Save")
+        }
+    }
+
+    pub fn press_hotkey_status(&self, slot: HotkeySlot) -> String {
+        let label = self.hotkey_slot_label(slot);
+        if self.is_zh {
+            format!("请按下「{label}」的新快捷键（Esc 取消）")
+        } else {
+            format!("Press a new hotkey for {label} (Esc to cancel)")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn en_and_zh_strings_are_distinct_and_formatted() {
+        let en = Strings::for_language(Language::English);
+        let zh = Strings::for_language(Language::SimplifiedChinese);
+
+        assert_eq!(en.settings, "Settings");
+        assert_eq!(zh.settings, "设置");
+        assert_eq!(en.theme, "Theme");
+        assert_eq!(zh.theme, "主题");
+        assert_eq!(en.language, "Language");
+        assert_eq!(zh.language, "界面语言");
+        assert_eq!(en.theme_label(ThemeMode::System), "System");
+        assert_eq!(zh.theme_label(ThemeMode::System), "跟随系统");
+        assert_eq!(en.clip_kind_label(ClipKind::Replay), "REPLAY");
+        assert_eq!(zh.clip_kind_label(ClipKind::Replay), "回放");
+        assert!(en.instant_replay_line2.is_some());
+        assert!(zh.instant_replay_line2.is_none());
+        assert!(zh.save_replay_bar(12.0, "Alt+F10").contains("保存回放"));
+        assert!(zh
+            .info_hotkeys_summary("Alt+Z", "Alt+F8", "Alt+F9", "Alt+F10")
+            .contains("窗口"));
+        assert!(zh.press_hotkey_status(HotkeySlot::OpenApp).contains("显示 / 隐藏窗口"));
+    }
+}
