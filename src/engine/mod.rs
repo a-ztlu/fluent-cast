@@ -54,6 +54,15 @@ pub struct SavedClip {
     pub thumbnail: Option<PathBuf>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClipSavedEvent {
+    pub kind: ClipKind,
+    pub filename: String,
+    pub path: PathBuf,
+    pub size_bytes: u64,
+    pub hmonitor: Option<isize>,
+}
+
 struct ActiveFileSink {
     writer: BufWriter<File>,
     ts_path: PathBuf,
@@ -139,6 +148,7 @@ pub struct EngineSnapshot {
     pub output_dir: Arc<PathBuf>,
     pub theme_mode: ThemeMode,
     pub language: Language,
+    pub show_save_banner: bool,
     pub hotkeys: HotkeyConfig,
     pub encoder_label: &'static str,
     pub recent_clips: Arc<[SavedClip]>,
@@ -296,6 +306,7 @@ struct SharedEngineData {
     replay_armed: AtomicBool,
     session_start_failed: AtomicBool,
     recent_clips: Mutex<Arc<[SavedClip]>>,
+    saved_events: Mutex<Vec<ClipSavedEvent>>,
     clip_scan_in_flight: AtomicBool,
     status_message: Mutex<Arc<str>>,
     cached_headers: Mutex<Option<Vec<u8>>>,
@@ -326,6 +337,13 @@ impl SharedEngineData {
         }
         changed
     }
+
+    fn push_saved_event(&self, event: ClipSavedEvent) {
+        if let Ok(mut guard) = self.saved_events.lock() {
+            guard.push(event);
+        }
+        self.revision.fetch_add(1, Ordering::Release);
+    }
 }
 
 pub struct RecorderEngine {
@@ -338,12 +356,14 @@ pub struct RecorderEngine {
     saved_monitor_name: Option<String>,
     saved_monitor_index: usize,
     monitor_index: usize,
+    active_capture_hmonitor: Option<isize>,
     fps: u32,
     bitrate_mbps: u32,
     replay_duration_secs: u64,
     audio_source: AudioSource,
     theme_mode: ThemeMode,
     language: Language,
+    show_save_banner: bool,
     output_dir: Arc<PathBuf>,
     hotkeys: HotkeyConfig,
     is_recording: bool,
@@ -383,6 +403,7 @@ impl RecorderEngine {
             replay_armed: AtomicBool::new(false),
             session_start_failed: AtomicBool::new(false),
             recent_clips: Mutex::new(initial_clips),
+            saved_events: Mutex::new(Vec::new()),
             clip_scan_in_flight: AtomicBool::new(false),
             status_message: Mutex::new(initial_status),
             cached_headers: Mutex::new(None),
@@ -399,12 +420,14 @@ impl RecorderEngine {
             saved_monitor_name: saved.monitor_name,
             saved_monitor_index: saved.monitor_index,
             monitor_index: 0,
+            active_capture_hmonitor: None,
             fps: saved.fps,
             bitrate_mbps: saved.bitrate_mbps,
             replay_duration_secs: initial_replay_secs,
             audio_source,
             theme_mode: saved.theme_mode,
             language: saved.language,
+            show_save_banner: saved.show_save_banner,
             output_dir,
             hotkeys: saved.hotkeys,
             is_recording: false,
@@ -489,6 +512,19 @@ impl RecorderEngine {
         self.is_replay_armed
     }
 
+    pub fn show_save_banner(&self) -> bool {
+        self.show_save_banner
+    }
+
+    pub fn take_saved_events(&self) -> Vec<ClipSavedEvent> {
+        self.shared
+            .saved_events
+            .lock()
+            .ok()
+            .map(|mut guard| std::mem::take(&mut *guard))
+            .unwrap_or_default()
+    }
+
     pub fn snapshot(&self) -> EngineSnapshot {
         self.poll_audio_warning();
 
@@ -552,6 +588,7 @@ impl RecorderEngine {
             output_dir: Arc::clone(&self.output_dir),
             theme_mode: self.theme_mode,
             language: self.language,
+            show_save_banner: self.show_save_banner,
             hotkeys: self.hotkeys.clone(),
             encoder_label,
             recent_clips,
@@ -630,12 +667,22 @@ impl RecorderEngine {
         Ok(())
     }
 
+    fn selected_monitor_hmonitor(&self) -> Option<isize> {
+        self.monitors
+            .get(self.monitor_index)
+            .map(|m| m.hmonitor)
+            .filter(|&h| h != 0)
+    }
+
     pub fn stop_recording(&mut self) {
         if !self.is_recording {
             return;
         }
         self.is_recording = false;
         let zh = self.language == Language::SimplifiedChinese;
+        let captured_hmonitor = self
+            .active_capture_hmonitor
+            .or_else(|| self.selected_monitor_hmonitor());
 
         // Flush and detach the active file sink before deciding whether to stop the shared session.
         let sink = self.shared.file_sink.lock().ok().and_then(|mut g| g.take());
@@ -683,6 +730,13 @@ impl RecorderEngine {
                                 .unwrap_or_else(|| "recording.mp4".into());
                             let _ = ensure_thumbnail_for_file(&mp4_path);
                             shared.replace_clips(scan_recent_clips(&output_dir, MAX_RECENT_CLIPS));
+                            shared.push_saved_event(ClipSavedEvent {
+                                kind: ClipKind::Recording,
+                                filename: filename.clone(),
+                                path: mp4_path.clone(),
+                                size_bytes,
+                                hmonitor: captured_hmonitor,
+                            });
                             let msg = if zh {
                                 format!(
                                     "已保存 {filename}（{}，用时 {elapsed_ms} ms）",
@@ -814,6 +868,9 @@ impl RecorderEngine {
         let stamp = Local::now().format("%Y%m%d_%H%M%S");
         let mp4_path = replay_dir.join(format!("replay_{stamp}.mp4"));
         let shared = Arc::clone(&self.shared);
+        let captured_hmonitor = self
+            .active_capture_hmonitor
+            .or_else(|| self.selected_monitor_hmonitor());
         shared.set_status(if zh {
             "正在保存即时回放..."
         } else {
@@ -837,6 +894,13 @@ impl RecorderEngine {
                             .unwrap_or_else(|| "replay.mp4".into());
                         let _ = ensure_thumbnail_for_file(&mp4_path);
                         shared.replace_clips(scan_recent_clips(&output_dir, MAX_RECENT_CLIPS));
+                        shared.push_saved_event(ClipSavedEvent {
+                            kind: ClipKind::Replay,
+                            filename: filename.clone(),
+                            path: mp4_path.clone(),
+                            size_bytes,
+                            hmonitor: captured_hmonitor,
+                        });
                         let msg = if zh {
                             format!(
                                 "已保存 {filename}（{}，用时 {elapsed_ms} ms）",
@@ -877,6 +941,27 @@ impl RecorderEngine {
             Language::SimplifiedChinese => "界面语言已切换为：简体中文",
         };
         self.shared.set_status(msg);
+    }
+
+    pub fn set_show_save_banner(&mut self, enabled: bool) {
+        self.show_save_banner = enabled;
+        self.save_settings();
+        let msg = if self.language == Language::SimplifiedChinese {
+            if enabled {
+                "后台保存提示横幅已开启"
+            } else {
+                "后台保存提示横幅已关闭"
+            }
+        } else if enabled {
+            "Save notification banner enabled"
+        } else {
+            "Save notification banner disabled"
+        };
+        self.shared.set_status(msg);
+    }
+
+    pub fn toggle_show_save_banner(&mut self) {
+        self.set_show_save_banner(!self.show_save_banner);
     }
 
     pub fn set_audio_source(&mut self, source: AudioSource) {
@@ -1208,6 +1293,7 @@ impl RecorderEngine {
             monitor_name,
             theme_mode: self.theme_mode,
             language: self.language,
+            show_save_banner: self.show_save_banner,
             output_dir: Some((*self.output_dir).clone()),
             hotkeys: self.hotkeys.clone(),
             cached_encoder: self.detected_encoder,
@@ -1285,7 +1371,9 @@ impl RecorderEngine {
                 width: 1920,
                 height: 1080,
                 is_primary: true,
+                hmonitor: 0,
             });
+        self.active_capture_hmonitor = (monitor.hmonitor != 0).then_some(monitor.hmonitor);
 
         let width = monitor.width.max(2) & !1;
         let height = monitor.height.max(2) & !1;
@@ -1618,6 +1706,7 @@ impl RecorderEngine {
 
     fn maybe_stop_session(&mut self) {
         if !self.is_recording && !self.is_replay_armed {
+            self.active_capture_hmonitor = None;
             self.pending_stops.retain(|h| !h.is_finished());
             let prev = self
                 .session_state
@@ -1912,6 +2001,7 @@ mod tests {
             replay_armed: AtomicBool::new(false),
             session_start_failed: AtomicBool::new(false),
             recent_clips: Mutex::new(Arc::from(vec![clip_a.clone(), clip_b.clone()])),
+            saved_events: Mutex::new(Vec::new()),
             clip_scan_in_flight: AtomicBool::new(false),
             status_message: Mutex::new(Arc::from("Ready")),
             cached_headers: Mutex::new(None),

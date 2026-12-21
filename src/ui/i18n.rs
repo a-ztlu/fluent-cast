@@ -49,6 +49,10 @@ pub struct Strings {
     pub theme_light: &'static str,
     pub language: &'static str,
     pub language_desc: &'static str,
+    pub save_banner: &'static str,
+    pub save_banner_desc: &'static str,
+    pub banner_replay_saved: &'static str,
+    pub banner_recording_saved: &'static str,
     pub hardware_encoder: &'static str,
     pub hardware_encoder_desc: &'static str,
     pub output_folder: &'static str,
@@ -113,6 +117,10 @@ pub const EN: Strings = Strings {
     theme_light: "Light",
     language: "Language",
     language_desc: "Select interface display language",
+    save_banner: "Save Banner",
+    save_banner_desc: "Show top-left banner when saved in background",
+    banner_replay_saved: "Replay saved",
+    banner_recording_saved: "Recording saved",
     hardware_encoder: "Hardware Encoder",
     hardware_encoder_desc: "Auto-detected low-latency H.264",
     output_folder: "Output Folder",
@@ -174,6 +182,10 @@ pub const ZH_CN: Strings = Strings {
     theme_light: "浅色",
     language: "界面语言",
     language_desc: "选择应用界面显示语言",
+    save_banner: "保存提示横幅",
+    save_banner_desc: "后台保存完成时在屏幕左上角显示提示",
+    banner_replay_saved: "回放已保存",
+    banner_recording_saved: "录制已保存",
     hardware_encoder: "硬件编码器",
     hardware_encoder_desc: "自动检测的低延迟 H.264",
     output_folder: "保存目录",
@@ -217,6 +229,13 @@ impl Strings {
         match kind {
             ClipKind::Recording => self.badge_rec,
             ClipKind::Replay => self.badge_replay,
+        }
+    }
+
+    pub fn banner_saved_title(&self, kind: ClipKind) -> &'static str {
+        match kind {
+            ClipKind::Recording => self.banner_recording_saved,
+            ClipKind::Replay => self.banner_replay_saved,
         }
     }
 
@@ -311,6 +330,10 @@ mod tests {
         assert_eq!(zh.theme_label(ThemeMode::System), "跟随系统");
         assert_eq!(en.clip_kind_label(ClipKind::Replay), "REPLAY");
         assert_eq!(zh.clip_kind_label(ClipKind::Replay), "回放");
+        assert_eq!(en.banner_saved_title(ClipKind::Replay), "Replay saved");
+        assert_eq!(en.banner_saved_title(ClipKind::Recording), "Recording saved");
+        assert_eq!(zh.banner_saved_title(ClipKind::Replay), "回放已保存");
+        assert_eq!(zh.banner_saved_title(ClipKind::Recording), "录制已保存");
         assert_eq!(en.instant_replay, "Instant Replay");
         assert_eq!(zh.instant_replay, "即时回放");
         assert_eq!(en.record_tile_desc, "Start recording screen");

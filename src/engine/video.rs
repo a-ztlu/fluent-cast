@@ -24,6 +24,8 @@ pub struct MonitorInfo {
     pub width: u32,
     pub height: u32,
     pub is_primary: bool,
+    /// Raw Win32 `HMONITOR` handle value used to match GPUI displays accurately.
+    pub hmonitor: isize,
 }
 
 pub fn enumerate_monitors() -> Vec<MonitorInfo> {
@@ -44,13 +46,15 @@ pub fn enumerate_monitors() -> Vec<MonitorInfo> {
                 .unwrap_or_else(|| format!("Display {one_based}"));
             let width = m.width().unwrap_or(1920);
             let height = m.height().unwrap_or(1080);
-            let is_primary = primary_hmonitor == Some(m.as_raw_hmonitor());
+            let raw_hmonitor = m.as_raw_hmonitor();
+            let is_primary = primary_hmonitor == Some(raw_hmonitor);
             MonitorInfo {
                 index: idx + 1,
                 name,
                 width,
                 height,
                 is_primary,
+                hmonitor: raw_hmonitor as isize,
             }
         })
         .collect()

@@ -33,7 +33,7 @@ use super::i18n::Strings;
 use super::icons::{
     fluent_icon, ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, ICON_DARK_THEME, ICON_DESKTOP,
     ICON_DEVELOPER_BOARD, ICON_FOLDER, ICON_GLOBE, ICON_KEYBOARD, ICON_MIC, ICON_OPTIONS,
-    ICON_SPEAKER, ICON_TOP_SPEED,
+    ICON_SAVE, ICON_SPEAKER, ICON_TOP_SPEED,
 };
 use super::theme::FluentTheme;
 use super::{open_folder_in_explorer, ui_font, FluentCastApp, OpenDropdown, REPLAY_STOPS};
@@ -828,6 +828,26 @@ impl FluentCastApp {
                             t,
                             cx,
                         ),
+                    ))
+                    .child(SettingsCard::new(
+                        ICON_SAVE,
+                        s.save_banner,
+                        s.save_banner_desc,
+                        t,
+                        ToggleSwitch::new(
+                            "toggle-save-banner",
+                            snap.show_save_banner,
+                            self.banner_toggle_anim,
+                            s,
+                            t,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.engine.toggle_show_save_banner();
+                            if !this.engine.show_save_banner() {
+                                this.close_banner(cx);
+                            }
+                            cx.notify();
+                        })),
                     ))
                     .child(SettingsCard::new(
                         ICON_DEVELOPER_BOARD,

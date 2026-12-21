@@ -71,6 +71,7 @@ src/
 │   └── settings.rs         # Atomic JSON persistence and sanitization
 └── ui/
     ├── mod.rs              # FluentCastApp view, lifecycle hooks, smart polling, animations
+    ├── banner.rs           # Top-left non-activating overlay banner for background saves
     ├── components.rs       # Reusable RenderOnce Fluent 2 / WinUI 3 components
     ├── titlebar.rs         # Custom 36px Mica titlebar and caption buttons
     ├── main_page.rs        # Main page tiles, progress ring, Recent Clips, Info panel

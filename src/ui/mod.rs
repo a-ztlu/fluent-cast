@@ -4,6 +4,7 @@
 //! idle-free telemetry polling, scoped `Cancel` action handling, smooth
 //! animations, and rounded-rect progress ring geometry.
 
+mod banner;
 mod components;
 mod i18n;
 mod icons;
@@ -94,6 +95,9 @@ pub struct FluentCastApp {
     pub(super) dropdown_seq: u64,
     pub(super) dropdown_anchors: Rc<RefCell<[Option<Bounds<Pixels>>; 5]>>,
     pub(super) _dropdown_open_task: Option<gpui::Task<()>>,
+    pub(super) banner_window: Option<AnyWindowHandle>,
+    pub(super) banner_seq: u64,
+    pub(super) _banner_task: Option<gpui::Task<()>>,
     pub(super) last_dismissed: Option<(OpenDropdown, Instant)>,
     last_window_height: f32,
     last_observed_height: f32,
@@ -102,6 +106,7 @@ pub struct FluentCastApp {
     last_frame_at: Instant,
     pub(super) sys_toggle_anim: f32,
     pub(super) mic_toggle_anim: f32,
+    pub(super) banner_toggle_anim: f32,
     pub(super) display_replay_fill: f32,
     pub(super) display_sys_level: f32,
     pub(super) display_mic_level: f32,
@@ -113,6 +118,7 @@ pub struct FluentCastApp {
     pub(super) save_bar_anim_seq: u64,
     is_window_active: bool,
     pub(super) window_active_anim: f32,
+    last_window_appearance: WindowAppearance,
     last_dwm_dark: Option<(bool, WindowAppearance)>,
     last_focus_clip_refresh: Option<Instant>,
     svg_image_cache: RefCell<HashMap<(&'static str, i32), Arc<RenderImage>>>,
@@ -147,6 +153,7 @@ impl FluentCastApp {
 
         let is_window_active = window.is_window_active();
         let window_active_anim = if is_window_active { 1.0 } else { 0.0 };
+        let last_window_appearance = window.appearance();
 
         let activation_sub = cx.observe_window_activation(window, |this, window, cx| {
             let active = window.is_window_active();
@@ -167,7 +174,8 @@ impl FluentCastApp {
             }
         });
 
-        let appearance_sub = cx.observe_window_appearance(window, |_this, _window, cx| {
+        let appearance_sub = cx.observe_window_appearance(window, |this, window, cx| {
+            this.last_window_appearance = window.appearance();
             cx.notify();
         });
 
@@ -197,6 +205,7 @@ impl FluentCastApp {
         // Crash-safe shutdown: close any open popup and await pending MP4 remux threads before app exit.
         let quit_sub = cx.on_app_quit(|this, cx| {
             this.close_dropdown(cx);
+            this.close_banner(cx);
             let handles = this.engine.shutdown();
             let bg = cx.background_executor().clone();
             async move {
@@ -215,6 +224,7 @@ impl FluentCastApp {
         window.on_window_should_close(cx, move |_window, cx| {
             let _ = close_entity.update(cx, |app, cx| {
                 app.close_dropdown(cx);
+                app.close_banner(cx);
                 app.engine.shutdown_and_wait();
             });
             true
@@ -270,6 +280,13 @@ impl FluentCastApp {
                         changed = true;
                         replay_toggled = true;
                     }
+                    let saved_events = app.engine.take_saved_events();
+                    if let Some(event) = saved_events.into_iter().last() {
+                        changed = true;
+                        if app.engine.show_save_banner() && app.is_running_in_background() {
+                            app.show_save_banner(event, app.last_window_appearance, cx);
+                        }
+                    }
                     let rev = app.engine.revision();
                     if rev != app.last_engine_revision {
                         app.last_engine_revision = rev;
@@ -306,6 +323,11 @@ impl FluentCastApp {
         } else {
             0.0
         };
+        let banner_toggle_anim = if initial_snap.show_save_banner {
+            1.0
+        } else {
+            0.0
+        };
 
         let app = Self {
             engine,
@@ -322,6 +344,9 @@ impl FluentCastApp {
             dropdown_seq: 0,
             dropdown_anchors: Rc::new(RefCell::new([None; 5])),
             _dropdown_open_task: None,
+            banner_window: None,
+            banner_seq: 0,
+            _banner_task: None,
             last_dismissed: None,
             last_window_height: INITIAL_WINDOW_HEIGHT,
             last_observed_height: INITIAL_WINDOW_HEIGHT,
@@ -329,6 +354,7 @@ impl FluentCastApp {
             last_frame_at: Instant::now(),
             sys_toggle_anim,
             mic_toggle_anim,
+            banner_toggle_anim,
             display_replay_fill: 0.0,
             display_sys_level: 0.0,
             display_mic_level: 0.0,
@@ -340,6 +366,7 @@ impl FluentCastApp {
             save_bar_anim_seq: 0,
             is_window_active,
             window_active_anim,
+            last_window_appearance,
             last_dwm_dark: None,
             last_focus_clip_refresh: None,
             svg_image_cache: RefCell::new(HashMap::new()),
@@ -474,6 +501,16 @@ impl FluentCastApp {
         } else if self.page == Page::Settings {
             self.navigate_to_main(window, cx);
         }
+    }
+
+    fn is_running_in_background(&self) -> bool {
+        if self.hwnd_raw != 0 {
+            let hwnd = self.hwnd_raw as HWND;
+            unsafe {
+                return IsIconic(hwnd) != 0 || GetForegroundWindow() != hwnd;
+            }
+        }
+        !self.is_window_active
     }
 
     fn toggle_window_visibility(&self, cx: &mut Context<Self>) {
@@ -643,11 +680,15 @@ impl FluentCastApp {
         animating |= moved_active;
 
         let toggle_step = if dt > 0.0 { dt / 0.24 } else { 0.0 };
+        let banner_target = if snap.show_save_banner { 1.0 } else { 0.0 };
         let (next_sys, moved_sys) = step_toward(self.sys_toggle_anim, sys_target, toggle_step);
         let (next_mic, moved_mic) = step_toward(self.mic_toggle_anim, mic_target, toggle_step);
+        let (next_banner, moved_banner) =
+            step_toward(self.banner_toggle_anim, banner_target, toggle_step);
         self.sys_toggle_anim = next_sys;
         self.mic_toggle_anim = next_mic;
-        animating |= moved_sys || moved_mic;
+        self.banner_toggle_anim = next_banner;
+        animating |= moved_sys || moved_mic || moved_banner;
 
         let target_fill = if snap.is_replay_armed && snap.replay_duration_secs > 0 {
             (snap.replay_buffered_secs / snap.replay_duration_secs as f32).clamp(0.0, 1.0)
@@ -704,6 +745,7 @@ impl Render for FluentCastApp {
             self.close_dropdown(cx);
         }
         self.sync_window_activation(window.is_window_active());
+        self.last_window_appearance = window.appearance();
         let snap = self.engine.snapshot();
         self.last_engine_revision = self.engine.revision();
         crate::set_min_window_height(self.min_window_height().ceil() as i32);
@@ -926,11 +968,18 @@ pub(super) fn open_file_default_app(path: &Path) {
         .spawn();
 }
 
+fn explorer_select_raw_arg(path: &Path) -> String {
+    let normalized = path
+        .to_string_lossy()
+        .replace('/', "\\")
+        .replace('"', "");
+    format!("/select,\"{normalized}\"")
+}
+
 pub(super) fn reveal_in_explorer(path: &Path) {
-    let arg = format!("/select,{}", path.display());
     let _ = Command::new("explorer.exe")
         .creation_flags(CREATE_NO_WINDOW)
-        .arg(arg)
+        .raw_arg(explorer_select_raw_arg(path))
         .spawn();
 }
 
@@ -1101,6 +1150,20 @@ mod tests {
         assert_eq!(
             zh.fallbacks.as_ref().map(|f| f.fallback_list()),
             Some(&["Segoe UI".to_string()][..])
+        );
+    }
+
+    #[test]
+    fn explorer_select_arg_quotes_only_path_for_spaces() {
+        let p = Path::new(r"C:\Users\demo\Videos\Fluent Cast\Recordings\rec_20261221_155516.mp4");
+        assert_eq!(
+            explorer_select_raw_arg(p),
+            r#"/select,"C:\Users\demo\Videos\Fluent Cast\Recordings\rec_20261221_155516.mp4""#
+        );
+        let slash = Path::new("C:/Users/demo/Videos/Fluent Cast/Replays/replay.mp4");
+        assert_eq!(
+            explorer_select_raw_arg(slash),
+            r#"/select,"C:\Users\demo\Videos\Fluent Cast\Replays\replay.mp4""#
         );
     }
 }

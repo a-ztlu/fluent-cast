@@ -121,6 +121,7 @@ pub struct AppSettings {
     pub monitor_name: Option<String>,
     pub theme_mode: ThemeMode,
     pub language: Language,
+    pub show_save_banner: bool,
     pub output_dir: Option<PathBuf>,
     pub hotkeys: HotkeyConfig,
     pub cached_encoder: Option<HardwareEncoder>,
@@ -137,6 +138,7 @@ impl Default for AppSettings {
             monitor_name: None,
             theme_mode: ThemeMode::System,
             language: Language::English,
+            show_save_banner: true,
             output_dir: None,
             hotkeys: HotkeyConfig::default(),
             cached_encoder: None,
@@ -246,6 +248,7 @@ mod tests {
             monitor_name: Some("DELL U2723QE".into()),
             theme_mode: ThemeMode::Light,
             language: Language::SimplifiedChinese,
+            show_save_banner: false,
             output_dir: Some(PathBuf::from(r"D:\Captures\Fluent Cast")),
             hotkeys: HotkeyConfig {
                 open_app: crate::engine::hotkeys::HotkeyBinding::new(false, true, true, 0x4F),
@@ -288,6 +291,7 @@ mod tests {
         assert_eq!(loaded.audio_source, AudioSource::SystemOnly); // preserved
         assert_eq!(loaded.theme_mode, ThemeMode::System); // default
         assert_eq!(loaded.language, Language::English); // default
+        assert!(loaded.show_save_banner); // default
 
         // Malformed JSON falls back to defaults.
         std::fs::write(&path, "{ not valid json").expect("write invalid json");
