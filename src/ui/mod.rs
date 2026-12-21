@@ -26,8 +26,9 @@ use std::time::{Duration, Instant};
 use gpui::{
     actions, div, ease_out_quint, font, point, prelude::*, px, Animation, AnimationExt as _,
     AnyWindowHandle, App, Bounds, Context, DevicePixels, FocusHandle, Focusable, Font,
-    FontFallbacks, KeyDownEvent, MouseButton, PathBuilder, Pixels, Render, RenderImage, Rgba,
-    SharedString, Subscription, SvgSize, Window, WindowAppearance,
+    FontFallbacks, KeyDownEvent, LineCap, LineJoin, MouseButton, PathBuilder, PathStyle, Pixels,
+    Render, RenderImage, Rgba, SharedString, StrokeOptions, Subscription, SvgSize, Window,
+    WindowAppearance,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::Foundation::HWND;
@@ -862,16 +863,27 @@ pub(super) fn rounded_rect_progress_points(
     out
 }
 
-pub(super) fn paint_ring(points: &[(f32, f32)], stroke_px: f32, color: Rgba, window: &mut Window) {
-    if points.len() < 2 {
-        return;
-    }
-    let mut builder = PathBuilder::stroke(px(stroke_px));
+fn build_ring_path(points: &[(f32, f32)], stroke_px: f32) -> PathBuilder {
+    let mut builder = PathBuilder::stroke(px(stroke_px)).with_style(PathStyle::Stroke(
+        StrokeOptions {
+            line_width: stroke_px,
+            line_cap: LineCap::Round,
+            line_join: LineJoin::Round,
+            ..Default::default()
+        },
+    ));
     builder.move_to(point(px(points[0].0), px(points[0].1)));
     for &(x, y) in &points[1..] {
         builder.line_to(point(px(x), px(y)));
     }
-    if let Ok(path) = builder.build() {
+    builder
+}
+
+pub(super) fn paint_ring(points: &[(f32, f32)], stroke_px: f32, color: Rgba, window: &mut Window) {
+    if points.len() < 2 {
+        return;
+    }
+    if let Ok(path) = build_ring_path(points, stroke_px).build() {
         window.paint_path(path, color);
     }
 }
@@ -1030,6 +1042,17 @@ mod tests {
         assert!((first.1 - 0.0).abs() < 1e-3);
         assert!((first.0 - last.0).abs() < 1e-3);
         assert!((first.1 - last.1).abs() < 1e-3);
+
+        let builder = build_ring_path(&half, 3.0);
+        assert!(matches!(
+            builder.style,
+            PathStyle::Stroke(StrokeOptions {
+                line_cap: LineCap::Round,
+                line_join: LineJoin::Round,
+                ..
+            })
+        ));
+        assert!(builder.build().is_ok());
     }
 
     #[test]
