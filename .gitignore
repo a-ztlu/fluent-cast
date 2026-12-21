@@ -1,5 +1,7 @@
 # Rust / Cargo build artifacts
 /target/
+/.shaders/
+/.cargo/config.toml
 **/*.rs.bk
 *.pdb
 
@@ -9,7 +11,7 @@
 
 # Runtime temp & local fallback settings
 *.tmp
-replay-cast-settings.json
+fluent-cast-settings.json
 
 # OS & editor files
 Thumbs.db

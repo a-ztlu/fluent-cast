@@ -2,7 +2,7 @@
 //! Atomically loads and saves capture parameters, audio source, target monitor,
 //! theme mode, UI language (auto-detected from Windows display language on first
 //! launch), output folder, and custom hotkeys at
-//! `%APPDATA%\ReplayCast\config\settings.json`, with sanitization and safe
+//! `%APPDATA%\Fluent Cast\config\settings.json`, with sanitization and safe
 //! fallback defaults for partial or invalid files.
 
 use std::path::{Path, PathBuf};
@@ -15,6 +15,7 @@ use windows_sys::Win32::Globalization::{
 };
 
 use crate::engine::audio::AudioSource;
+use crate::engine::encoder::HardwareEncoder;
 use crate::engine::hotkeys::HotkeyConfig;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,6 +123,7 @@ pub struct AppSettings {
     pub language: Language,
     pub output_dir: Option<PathBuf>,
     pub hotkeys: HotkeyConfig,
+    pub cached_encoder: Option<HardwareEncoder>,
 }
 
 impl Default for AppSettings {
@@ -137,6 +139,7 @@ impl Default for AppSettings {
             language: Language::English,
             output_dir: None,
             hotkeys: HotkeyConfig::default(),
+            cached_encoder: None,
         }
     }
 }
@@ -157,10 +160,10 @@ impl AppSettings {
     }
 
     pub fn settings_path() -> PathBuf {
-        if let Some(proj) = ProjectDirs::from("", "", "ReplayCast") {
+        if let Some(proj) = ProjectDirs::from("", "", "Fluent Cast") {
             return proj.config_dir().join("settings.json");
         }
-        PathBuf::from("replay-cast-settings.json")
+        PathBuf::from("fluent-cast-settings.json")
     }
 
     pub fn load() -> Self {
@@ -230,7 +233,7 @@ mod tests {
 
     #[test]
     fn settings_round_trip_all_fields() {
-        let dir = std::env::temp_dir().join(format!("replay_cast_settings_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fluent_cast_settings_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("config").join("settings.json");
 
@@ -243,11 +246,12 @@ mod tests {
             monitor_name: Some("DELL U2723QE".into()),
             theme_mode: ThemeMode::Light,
             language: Language::SimplifiedChinese,
-            output_dir: Some(PathBuf::from(r"D:\Captures\ReplayCast")),
+            output_dir: Some(PathBuf::from(r"D:\Captures\Fluent Cast")),
             hotkeys: HotkeyConfig {
                 open_app: crate::engine::hotkeys::HotkeyBinding::new(false, true, true, 0x4F),
                 ..HotkeyConfig::default()
             },
+            cached_encoder: Some(HardwareEncoder::Nvenc),
         };
 
         original.save_to_path(&path).expect("save settings");
@@ -266,7 +270,7 @@ mod tests {
     #[test]
     fn partial_and_invalid_settings_fall_back_safely() {
         let dir =
-            std::env::temp_dir().join(format!("replay_cast_settings_bad_{}", std::process::id()));
+            std::env::temp_dir().join(format!("fluent_cast_settings_bad_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create temp dir");
         let path = dir.join("settings.json");
@@ -313,7 +317,7 @@ mod tests {
         }
 
         let dir =
-            std::env::temp_dir().join(format!("replay_cast_first_launch_{}", std::process::id()));
+            std::env::temp_dir().join(format!("fluent_cast_first_launch_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let missing = dir.join("settings.json");
 

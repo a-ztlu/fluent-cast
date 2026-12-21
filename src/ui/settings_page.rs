@@ -1,14 +1,27 @@
-//! WinUI 3 Settings page view for ReplayCast.
-//! Uses `RenderOnce` components from `components.rs` and typed `DropdownAction`
+//! WinUI 3 Settings page view for Fluent Cast.
+//! Uses `RenderOnce` components from `components.rs`, native non-activating
+//! DWM-blurred `WindowKind::PopUp` dropdown menus, and typed `DropdownAction`
 //! values (no per-item boxed closures) for Audio, Replay Length, Video &
 //! Appearance, Language, Output Folder, and customizable Hotkeys.
 
+use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::{
-    anchored, deferred, div, ease_out_quint, prelude::*, px, Animation, AnimationExt as _,
-    AnyElement, Context, Corner, FontWeight, PathPromptOptions, SharedString,
+    canvas, div, ease_out_quint, point, prelude::*, px, size, Animation, AnimationExt as _,
+    AnyElement, Bounds, Context, FontWeight, PathPromptOptions, Pixels, Point, SharedString,
+    WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
+};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::Graphics::Dwm::{
+    DwmSetWindowAttribute, DWMWCP_ROUND, DWMWA_TRANSITIONS_FORCEDISABLED,
+    DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CallWindowProcW, DefWindowProcW, GetWindowLongPtrW, SetWindowLongPtrW, GWLP_HWNDPARENT,
+    GWLP_WNDPROC, GWL_EXSTYLE, MA_NOACTIVATE, WM_MOUSEACTIVATE, WNDPROC, WS_EX_NOACTIVATE,
 };
 
 use crate::engine::hotkeys::HotkeySlot;
@@ -23,7 +36,212 @@ use super::icons::{
     ICON_SPEAKER, ICON_TOP_SPEED,
 };
 use super::theme::FluentTheme;
-use super::{open_folder_in_explorer, OpenDropdown, ReplayApp, REPLAY_STOPS};
+use super::{open_folder_in_explorer, ui_font, FluentCastApp, OpenDropdown, REPLAY_STOPS};
+
+static POPUP_PREV_WNDPROC: AtomicIsize = AtomicIsize::new(0);
+
+unsafe extern "system" fn popup_noactivate_wndproc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    // Keep the owner window active so Windows 11 Mica stays vivid behind the popup.
+    if msg == WM_MOUSEACTIVATE {
+        return MA_NOACTIVATE as LRESULT;
+    }
+    let prev_raw = POPUP_PREV_WNDPROC.load(Ordering::Acquire);
+    if prev_raw != 0 {
+        let prev: WNDPROC = std::mem::transmute(prev_raw);
+        CallWindowProcW(prev, hwnd, msg, wparam, lparam)
+    } else {
+        DefWindowProcW(hwnd, msg, wparam, lparam)
+    }
+}
+
+fn configure_dropdown_popup(window: &Window, owner_hwnd: isize, is_dark: bool) {
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+        return;
+    };
+    let hwnd = win32.hwnd.get() as HWND;
+    let proc_ptr = popup_noactivate_wndproc as *const () as isize;
+    unsafe {
+        let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_NOACTIVATE as isize);
+
+        let prev = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, proc_ptr);
+        if prev != 0 && prev != proc_ptr {
+            POPUP_PREV_WNDPROC.store(prev, Ordering::Release);
+        }
+
+        if owner_hwnd != 0 {
+            SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner_hwnd);
+        }
+
+        let disable_transitions: i32 = 1;
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_TRANSITIONS_FORCEDISABLED as u32,
+            (&disable_transitions as *const i32).cast(),
+            std::mem::size_of::<i32>() as u32,
+        );
+
+        let corner_pref: i32 = DWMWCP_ROUND;
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            (&corner_pref as *const i32).cast(),
+            std::mem::size_of::<i32>() as u32,
+        );
+
+        let dark_val: i32 = if is_dark { 1 } else { 0 };
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+            (&dark_val as *const i32).cast(),
+            std::mem::size_of::<i32>() as u32,
+        );
+    }
+}
+
+struct DropdownPopupView {
+    parent: WeakEntity<FluentCastApp>,
+    id: &'static str,
+    items: Vec<(String, bool, DropdownAction)>,
+    theme: FluentTheme,
+    language: Language,
+}
+
+impl Render for DropdownPopupView {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.theme;
+        let id = self.id;
+        let parent = self.parent.clone();
+
+        div()
+            .size_full()
+            .p_1()
+            .rounded(px(8.0))
+            .bg(t.flyout_bg)
+            .border_1()
+            .border_color(t.flyout_border)
+            .flex()
+            .flex_col()
+            .gap_0p5()
+            .font(ui_font(self.language))
+            .children(self.items.iter().enumerate().map(|(idx, (opt_label, selected, action))| {
+                let opt_label = opt_label.clone();
+                let selected = *selected;
+                let action = *action;
+                let parent_for_click = parent.clone();
+                div()
+                    .id(SharedString::from(format!("{id}-opt-{idx}")))
+                    .cursor_pointer()
+                    .h(px(32.0))
+                    .px_2()
+                    .rounded_md()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2p5()
+                    .bg(if selected {
+                        t.subtle_selected
+                    } else {
+                        gpui::rgba(0x00000000)
+                    })
+                    .hover(|s| s.bg(t.subtle_hover))
+                    // WinUI 3 left vertical accent indicator pill
+                    .child(
+                        div()
+                            .w(px(3.0))
+                            .h(px(16.0))
+                            .rounded_full()
+                            .bg(if selected {
+                                t.accent
+                            } else {
+                                gpui::rgba(0x00000000)
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(if selected {
+                                FontWeight::MEDIUM
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .text_color(t.text_primary)
+                            .whitespace_nowrap()
+                            .child(opt_label),
+                    )
+                    .on_click(move |_, popup_window, cx| {
+                        let _ = parent_for_click.update(cx, |this, cx| {
+                            this.apply_dropdown_action(action);
+                            this.close_dropdown(cx);
+                            cx.notify();
+                        });
+                        popup_window.remove_window();
+                    })
+            }))
+            .with_animation(
+                SharedString::from(format!("dd-popup-enter-{id}")),
+                Animation::new(Duration::from_millis(160)).with_easing(ease_out_quint()),
+                |el, d| el.opacity(0.2 + 0.8 * d),
+            )
+    }
+}
+
+fn estimate_popup_width(items: &[(String, bool, DropdownAction)]) -> f32 {
+    let max_text_w = items
+        .iter()
+        .map(|(label, _, _)| {
+            label
+                .chars()
+                .map(|c| if c.is_ascii() { 7.2 } else { 13.5 })
+                .sum::<f32>()
+        })
+        .fold(0.0_f32, f32::max);
+    (max_text_w + 36.0).clamp(152.0, 260.0)
+}
+
+fn compute_dropdown_popup_bounds(
+    main_bounds: Bounds<Pixels>,
+    button_bounds: Bounds<Pixels>,
+    display_bounds: Option<Bounds<Pixels>>,
+    items: &[(String, bool, DropdownAction)],
+) -> Bounds<Pixels> {
+    let popup_w = estimate_popup_width(items);
+    let count = items.len();
+    let popup_h = (count as f32) * 32.0 + (count.saturating_sub(1) as f32) * 2.0 + 10.0;
+
+    let main_x = f32::from(main_bounds.origin.x);
+    let main_y = f32::from(main_bounds.origin.y);
+    let btn_right = main_x + f32::from(button_bounds.right());
+    let btn_top = main_y + f32::from(button_bounds.top());
+    let btn_bottom = main_y + f32::from(button_bounds.bottom());
+
+    let mut x = btn_right - popup_w;
+    let mut y = btn_bottom + 4.0;
+
+    if let Some(disp) = display_bounds {
+        let margin = 8.0;
+        let min_x = f32::from(disp.left()) + margin;
+        let max_x = (f32::from(disp.right()) - margin - popup_w).max(min_x);
+        let min_y = f32::from(disp.top()) + margin;
+        let max_y = (f32::from(disp.bottom()) - margin - popup_h).max(min_y);
+
+        if y + popup_h > f32::from(disp.bottom()) - margin {
+            y = btn_top - 4.0 - popup_h;
+        }
+        x = x.clamp(min_x, max_x);
+        y = y.clamp(min_y, max_y);
+    }
+
+    Bounds::new(point(px(x), px(y)), size(px(popup_w), px(popup_h)))
+}
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum DropdownAction {
@@ -35,7 +253,7 @@ pub(super) enum DropdownAction {
     Noop,
 }
 
-impl ReplayApp {
+impl FluentCastApp {
     fn apply_dropdown_action(&mut self, action: DropdownAction) {
         match action {
             DropdownAction::Fps(fps) => self.engine.set_fps(fps),
@@ -45,6 +263,101 @@ impl ReplayApp {
             DropdownAction::Language(lang) => self.engine.set_language(lang),
             DropdownAction::Noop => {}
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn open_or_toggle_dropdown(
+        &mut self,
+        kind: OpenDropdown,
+        id: &'static str,
+        items: Vec<(String, bool, DropdownAction)>,
+        click_pos: Point<Pixels>,
+        theme: FluentTheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((dismissed, at)) = self.last_dismissed {
+            if dismissed == kind && at.elapsed() < Duration::from_millis(200) {
+                self.last_dismissed = None;
+                return;
+            }
+        }
+        if self.open_dropdown == Some(kind) {
+            self.close_dropdown(cx);
+            cx.notify();
+            return;
+        }
+
+        self.close_dropdown(cx);
+
+        let button_bounds = self.dropdown_anchors.borrow()[kind.index()].unwrap_or_else(|| {
+            Bounds::new(
+                point(click_pos.x - px(72.0), click_pos.y - px(14.0)),
+                size(px(72.0), px(28.0)),
+            )
+        });
+        let display = window.display(cx);
+        let popup_bounds = compute_dropdown_popup_bounds(
+            window.bounds(),
+            button_bounds,
+            display.as_ref().map(|d| d.bounds()),
+            &items,
+        );
+        let display_id = display.map(|d| d.id());
+        let owner_hwnd = self.hwnd_raw;
+        let seq = self.dropdown_seq;
+        self.open_dropdown = Some(kind);
+
+        let language = self.engine.language();
+        let parent = cx.entity().downgrade();
+        let open_rx = cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(popup_bounds)),
+                kind: WindowKind::PopUp,
+                titlebar: None,
+                focus: false,
+                show: true,
+                is_movable: false,
+                is_resizable: false,
+                is_minimizable: false,
+                display_id,
+                window_background: WindowBackgroundAppearance::Blurred,
+                ..Default::default()
+            },
+            move |popup_window, cx| {
+                configure_dropdown_popup(popup_window, owner_hwnd, theme.is_dark);
+                cx.new(|_| DropdownPopupView {
+                    parent,
+                    id,
+                    items,
+                    theme,
+                    language,
+                })
+            },
+        );
+
+        self._dropdown_open_task = Some(cx.spawn(async move |this, cx| {
+            let result = open_rx.await;
+            let _ = this.update(cx, |app, cx| {
+                app._dropdown_open_task = None;
+                match result {
+                    Ok(handle) => {
+                        if app.dropdown_seq == seq && app.open_dropdown == Some(kind) {
+                            app.dropdown_window = Some(handle.into());
+                        } else {
+                            let _ = handle.update(cx, |_, win, _| win.remove_window());
+                        }
+                    }
+                    Err(_) => {
+                        if app.dropdown_seq == seq {
+                            app.open_dropdown = None;
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
     }
 
     fn render_dropdown(
@@ -59,119 +372,36 @@ impl ReplayApp {
         let is_open = self.open_dropdown == Some(kind);
         let label = current_label.into();
         let entity_for_toggle = cx.entity().downgrade();
+        let anchors = self.dropdown_anchors.clone();
 
         div()
             .relative()
             .child(
-                ComboButton::new(id, label, is_open, t).on_click(move |_, _, cx| {
+                div().absolute().inset_0().child(
+                    canvas(
+                        move |bounds, _, _| {
+                            anchors.borrow_mut()[kind.index()] = Some(bounds);
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .size_full(),
+                ),
+            )
+            .child(
+                ComboButton::new(id, label, is_open, t).on_click(move |event, window, cx| {
                     let _ = entity_for_toggle.update(cx, |this, cx| {
-                        this.toggle_dropdown(kind);
-                        cx.notify();
+                        this.open_or_toggle_dropdown(
+                            kind,
+                            id,
+                            items.clone(),
+                            event.position(),
+                            t,
+                            window,
+                            cx,
+                        );
                     });
                 }),
             )
-            .when(is_open, |el| {
-                let entity_for_out = cx.entity().downgrade();
-                el.child(
-                    div().absolute().top_full().right_0().pt_1().child(
-                        deferred(
-                            anchored()
-                                .anchor(Corner::TopRight)
-                                .snap_to_window_with_margin(px(8.0))
-                                .child(
-                                    div()
-                                        .occlude()
-                                        .min_w(px(152.0))
-                                        .p_1()
-                                        .rounded_lg()
-                                        .bg(t.flyout_bg)
-                                        .border_1()
-                                        .border_color(t.flyout_border)
-                                        .shadow_lg()
-                                        .flex()
-                                        .flex_col()
-                                        .gap_0p5()
-                                        .on_mouse_down_out(move |_, _, cx| {
-                                            let _ = entity_for_out.update(cx, |this, cx| {
-                                                if this.open_dropdown == Some(kind) {
-                                                    this.open_dropdown = None;
-                                                    this.last_dismissed =
-                                                        Some((kind, Instant::now()));
-                                                    cx.notify();
-                                                }
-                                            });
-                                        })
-                                        .children(items.into_iter().enumerate().map(
-                                            |(idx, (opt_label, selected, action))| {
-                                                div()
-                                                    .id(SharedString::from(format!(
-                                                        "{id}-opt-{idx}"
-                                                    )))
-                                                    .cursor_pointer()
-                                                    .h(px(32.0))
-                                                    .px_2()
-                                                    .rounded_md()
-                                                    .flex()
-                                                    .flex_row()
-                                                    .items_center()
-                                                    .gap_2p5()
-                                                    .bg(if selected {
-                                                        t.subtle_selected
-                                                    } else {
-                                                        gpui::rgba(0x00000000)
-                                                    })
-                                                    .hover(|s| s.bg(t.subtle_hover))
-                                                    // WinUI 3 left vertical accent indicator pill
-                                                    .child(
-                                                        div()
-                                                            .w(px(3.0))
-                                                            .h(px(16.0))
-                                                            .rounded_full()
-                                                            .bg(if selected {
-                                                                t.accent
-                                                            } else {
-                                                                gpui::rgba(0x00000000)
-                                                            }),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .text_size(px(13.0))
-                                                            .font_weight(if selected {
-                                                                FontWeight::MEDIUM
-                                                            } else {
-                                                                FontWeight::NORMAL
-                                                            })
-                                                            .text_color(t.text_primary)
-                                                            .whitespace_nowrap()
-                                                            .child(opt_label),
-                                                    )
-                                                    .on_click(cx.listener(
-                                                        move |this, _, _, cx| {
-                                                            this.apply_dropdown_action(action);
-                                                            this.open_dropdown = None;
-                                                            cx.notify();
-                                                        },
-                                                    ))
-                                            },
-                                        ))
-                                        .with_animation(
-                                            SharedString::from(format!(
-                                                "dd-open-{}",
-                                                self.dropdown_anim_seq
-                                            )),
-                                            Animation::new(Duration::from_millis(240))
-                                                .with_easing(ease_out_quint()),
-                                            |el, d| {
-                                                el.opacity(0.15 + 0.85 * d)
-                                                    .mt(px((1.0 - d) * -8.0))
-                                            },
-                                        ),
-                                ),
-                        )
-                        .with_priority(1),
-                    ),
-                )
-            })
     }
 
     /// Page 2: Settings Page matching Mockup 2 + production WinUI 3 SettingsCard reference.
@@ -201,6 +431,12 @@ impl ReplayApp {
             .flex_1()
             .w_full()
             .overflow_y_scroll()
+            .on_scroll(cx.listener(|this, _, _, cx| {
+                if this.open_dropdown.is_some() {
+                    this.close_dropdown(cx);
+                    cx.notify();
+                }
+            }))
             .px_4()
             .pt_1()
             .pb_5()
@@ -283,15 +519,15 @@ impl ReplayApp {
                                                     .gap_0p5()
                                                     .child(
                                                         div()
-                                                            .text_size(px(13.0))
+                                                            .text_sm()
                                                             .font_weight(FontWeight::MEDIUM)
                                                             .text_color(t.text_primary)
                                                             .child(s.audio_test),
                                                     )
                                                     .child(
                                                         div()
-                                                            .text_size(px(11.0))
-                                                            .text_color(t.text_tertiary)
+                                                            .text_xs()
+                                                            .text_color(t.text_secondary)
                                                             .child(s.audio_test_desc),
                                                     ),
                                             ),
@@ -797,5 +1033,49 @@ impl ReplayApp {
                     })),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropdown_popup_bounds_align_flip_and_clamp() {
+        let main = Bounds::new(point(px(100.0), px(100.0)), size(px(368.0), px(560.0)));
+        let btn = Bounds::new(point(px(260.0), px(200.0)), size(px(90.0), px(28.0)));
+        let disp = Bounds::new(point(px(0.0), px(0.0)), size(px(1920.0), px(1080.0)));
+        let items = vec![
+            ("30 FPS".to_string(), false, DropdownAction::Fps(30)),
+            ("60 FPS".to_string(), true, DropdownAction::Fps(60)),
+        ];
+
+        // Right-aligned below the button: right edge = 100 + 350 = 450, width = 152 -> x = 298, y = 332.
+        let b = compute_dropdown_popup_bounds(main, btn, Some(disp), &items);
+        assert!((f32::from(b.origin.x) - 298.0).abs() < 0.01);
+        assert!((f32::from(b.origin.y) - 332.0).abs() < 0.01);
+        assert!((f32::from(b.size.width) - 152.0).abs() < 0.01);
+        assert!((f32::from(b.size.height) - 76.0).abs() < 0.01);
+
+        // CJK labels widen the popup beyond minimum 152px while clamping at 260px.
+        let cjk_items = vec![(
+            "简体中文显示器设置选项非常长非常长的标题".to_string(),
+            true,
+            DropdownAction::Noop,
+        )];
+        let cjk_b = compute_dropdown_popup_bounds(main, btn, Some(disp), &cjk_items);
+        assert!((f32::from(cjk_b.size.width) - 260.0).abs() < 0.01);
+
+        // Flips above button when overflowing bottom of display.
+        let low_btn = Bounds::new(point(px(260.0), px(920.0)), size(px(90.0), px(28.0)));
+        let flipped = compute_dropdown_popup_bounds(main, low_btn, Some(disp), &items);
+        // btn_top = 1020 -> flipped y = 1020 - 4 - 76 = 940.
+        assert!((f32::from(flipped.origin.y) - 940.0).abs() < 0.01);
+
+        // Clamps horizontally inside display margins when button is near left edge.
+        let left_main = Bounds::new(point(px(0.0), px(100.0)), size(px(368.0), px(560.0)));
+        let left_btn = Bounds::new(point(px(10.0), px(100.0)), size(px(40.0), px(28.0)));
+        let clamped = compute_dropdown_popup_bounds(left_main, left_btn, Some(disp), &items);
+        assert!((f32::from(clamped.origin.x) - 8.0).abs() < 0.01);
     }
 }

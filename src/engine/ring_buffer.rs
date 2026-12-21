@@ -58,7 +58,7 @@ impl ReplayRingBuffer {
             return Duration::ZERO;
         };
         let elapsed = Instant::now().saturating_duration_since(first.created_at);
-        elapsed.min(self.max_duration + Duration::from_secs(2))
+        elapsed.min(self.max_duration)
     }
 
     #[cfg(test)]
@@ -171,5 +171,16 @@ mod tests {
         buf.set_max_duration(Duration::from_secs(5));
         assert_eq!(buf.segment_count(), 1);
         assert_eq!(buf.total_bytes(), 150);
+    }
+
+    #[test]
+    fn buffered_duration_never_exceeds_max_duration() {
+        let mut buf = ReplayRingBuffer::new(Duration::from_secs(30));
+        let now = Instant::now();
+        buf.push_segment(GopSegment {
+            created_at: now - Duration::from_secs(45),
+            data: vec![1u8; 100],
+        });
+        assert_eq!(buf.buffered_duration(), Duration::from_secs(30));
     }
 }

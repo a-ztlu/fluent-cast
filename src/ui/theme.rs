@@ -1,7 +1,7 @@
 //! Windows 11 / WinUI 3 Fluent Design 2 color palette (`FluentTheme`).
 //! Resolves `ThemeMode` (`System`, `Dark`, `Light`) against the OS window
-//! appearance into translucent Mica surface, card, border, flyout, accent,
-//! and status color tokens.
+//! appearance into translucent card, border, flyout, accent, and status color
+//! tokens layered over native Windows 11 Mica.
 
 use gpui::{rgba, Rgba, WindowAppearance};
 
@@ -10,8 +10,7 @@ pub use crate::engine::settings::ThemeMode;
 /// Official Windows 11 / WinUI 3 Fluent 2 color tokens with translucent Mica layering.
 #[derive(Debug, Clone, Copy)]
 pub struct FluentTheme {
-    pub mica_base: Rgba,
-    pub mica_base_inactive: Rgba,
+    pub is_dark: bool,
     pub layer_surface: Rgba,
     pub card_bg: Rgba,
     pub card_bg_hover: Rgba,
@@ -59,18 +58,17 @@ impl FluentTheme {
 
     pub fn dark() -> Self {
         Self {
-            mica_base: rgba(0x202020DE),
-            mica_base_inactive: rgba(0x202020FF),
+            is_dark: true,
             layer_surface: rgba(0x272727CC),
             card_bg: rgba(0xFFFFFF0D),
             card_bg_hover: rgba(0xFFFFFF14),
-            card_border: rgba(0xFFFFFF24),
+            card_border: rgba(0x00000019),
             control_bg: rgba(0xFFFFFF0F),
             control_bg_hover: rgba(0xFFFFFF17),
-            control_border: rgba(0xFFFFFF30),
+            control_border: rgba(0xFFFFFF12),
             subtle_hover: rgba(0xFFFFFF0F),
             subtle_selected: rgba(0xFFFFFF12),
-            divider: rgba(0xFFFFFF1E),
+            divider: rgba(0xFFFFFF15),
             text_primary: rgba(0xFFFFFFFF),
             text_secondary: rgba(0xFFFFFFC5),
             text_tertiary: rgba(0xFFFFFF8B),
@@ -84,25 +82,24 @@ impl FluentTheme {
             critical: rgba(0xC42B1CFF),
             critical_text: rgba(0xFF99A4FF),
             critical_bg: rgba(0x442726CC),
-            flyout_bg: rgba(0x2C2C2CFA),
-            flyout_border: rgba(0xFFFFFF28),
+            flyout_bg: rgba(0x28282870),
+            flyout_border: rgba(0xFFFFFF14),
         }
     }
 
     pub fn light() -> Self {
         Self {
-            mica_base: rgba(0xF3F3F3E0),
-            mica_base_inactive: rgba(0xF3F3F3FF),
+            is_dark: false,
             layer_surface: rgba(0xF9F9F9D9),
             card_bg: rgba(0xFFFFFFB8),
             card_bg_hover: rgba(0xFFFFFFE8),
-            card_border: rgba(0x0000001F),
+            card_border: rgba(0x0000001A),
             control_bg: rgba(0xFFFFFFB3),
             control_bg_hover: rgba(0xF9F9F9D9),
-            control_border: rgba(0x0000002B),
+            control_border: rgba(0x00000028),
             subtle_hover: rgba(0x0000000A),
             subtle_selected: rgba(0x0000000D),
-            divider: rgba(0x0000001A),
+            divider: rgba(0x00000016),
             text_primary: rgba(0x000000E4),
             text_secondary: rgba(0x0000009E),
             text_tertiary: rgba(0x00000072),
@@ -116,8 +113,8 @@ impl FluentTheme {
             critical: rgba(0xC42B1CFF),
             critical_text: rgba(0xC42B1CFF),
             critical_bg: rgba(0xFDE7E9FF),
-            flyout_bg: rgba(0xF9F9F9FA),
-            flyout_border: rgba(0x00000024),
+            flyout_bg: rgba(0xF9F9F996),
+            flyout_border: rgba(0x00000020),
         }
     }
 }

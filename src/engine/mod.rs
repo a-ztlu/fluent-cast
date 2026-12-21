@@ -44,7 +44,7 @@ pub enum ClipKind {
     Replay,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedClip {
     pub path: PathBuf,
     pub filename: String,
@@ -146,10 +146,10 @@ pub struct EngineSnapshot {
 }
 
 fn thumbnail_cache_dir() -> PathBuf {
-    if let Some(proj) = ProjectDirs::from("", "", "ReplayCast") {
+    if let Some(proj) = ProjectDirs::from("", "", "Fluent Cast") {
         return proj.cache_dir().join("thumbnails");
     }
-    std::env::temp_dir().join("replay-cast-thumbs")
+    std::env::temp_dir().join("fluent-cast-thumbs")
 }
 
 fn thumbnail_path_for(mp4_path: &Path, size_bytes: u64, modified: SystemTime) -> PathBuf {
@@ -173,6 +173,49 @@ fn ensure_thumbnail_for_file(mp4_path: &Path) -> Option<PathBuf> {
     }
     extract_mp4_thumbnail(mp4_path, &thumb).ok()?;
     Some(thumb)
+}
+
+/// Removes stale `.jpg` thumbnails from `cache_dir`, keeping all active clip
+/// thumbnails in `keep` plus up to `max_inactive` newest inactive ones.
+fn prune_thumbnail_cache(cache_dir: &Path, keep: &[PathBuf], max_inactive: usize) {
+    let keep_names: std::collections::HashSet<String> = keep
+        .iter()
+        .filter_map(|p| p.file_name())
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        .collect();
+    let Ok(entries) = std::fs::read_dir(cache_dir) else {
+        return;
+    };
+    let mut inactive: Vec<(SystemTime, PathBuf)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_jpg = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("jpg"));
+        if !is_jpg {
+            continue;
+        }
+        let name_lower = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if keep_names.contains(&name_lower) {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let modified = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+        inactive.push((modified, path));
+    }
+    if inactive.len() <= max_inactive {
+        return;
+    }
+    inactive.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, path) in inactive.into_iter().skip(max_inactive) {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 /// Scans `Recordings/` and `Replays/` for non-empty `.mp4` files, newest first.
@@ -235,10 +278,23 @@ pub(crate) fn scan_recent_clips(output_dir: &Path, limit: usize) -> Vec<SavedCli
     found.into_iter().map(|(_, clip)| clip).collect()
 }
 
+enum SessionState {
+    Stopped,
+    Starting {
+        generation: u64,
+        cancel: Arc<AtomicBool>,
+        handle: Option<JoinHandle<()>>,
+    },
+    Running {
+        session: CaptureSession,
+    },
+}
+
 struct SharedEngineData {
     ring_buffer: Mutex<ReplayRingBuffer>,
     file_sink: Mutex<Option<ActiveFileSink>>,
     replay_armed: AtomicBool,
+    session_start_failed: AtomicBool,
     recent_clips: Mutex<Arc<[SavedClip]>>,
     clip_scan_in_flight: AtomicBool,
     status_message: Mutex<Arc<str>>,
@@ -254,18 +310,29 @@ impl SharedEngineData {
         self.revision.fetch_add(1, Ordering::Release);
     }
 
-    fn replace_clips(&self, clips: Vec<SavedClip>) {
-        if let Ok(mut guard) = self.recent_clips.lock() {
-            *guard = Arc::from(clips);
+    fn replace_clips(&self, clips: Vec<SavedClip>) -> bool {
+        let changed = if let Ok(mut guard) = self.recent_clips.lock() {
+            if guard.as_ref() == clips.as_slice() {
+                false
+            } else {
+                *guard = Arc::from(clips);
+                true
+            }
+        } else {
+            false
+        };
+        if changed {
+            self.revision.fetch_add(1, Ordering::Release);
         }
-        self.revision.fetch_add(1, Ordering::Release);
+        changed
     }
 }
 
 pub struct RecorderEngine {
     shared: Arc<SharedEngineData>,
     audio: AudioCaptureService,
-    session: Option<CaptureSession>,
+    session_state: Arc<Mutex<SessionState>>,
+    session_gen: u64,
     detected_encoder: Option<HardwareEncoder>,
     monitors: Arc<[MonitorInfo]>,
     saved_monitor_name: Option<String>,
@@ -282,6 +349,7 @@ pub struct RecorderEngine {
     is_recording: bool,
     is_replay_armed: bool,
     pending_remux: Vec<JoinHandle<()>>,
+    pending_stops: Vec<JoinHandle<()>>,
     shut_down: bool,
 }
 
@@ -313,6 +381,7 @@ impl RecorderEngine {
             ))),
             file_sink: Mutex::new(None),
             replay_armed: AtomicBool::new(false),
+            session_start_failed: AtomicBool::new(false),
             recent_clips: Mutex::new(initial_clips),
             clip_scan_in_flight: AtomicBool::new(false),
             status_message: Mutex::new(initial_status),
@@ -323,8 +392,9 @@ impl RecorderEngine {
         Self {
             shared,
             audio,
-            session: None,
-            detected_encoder: None,
+            session_state: Arc::new(Mutex::new(SessionState::Stopped)),
+            session_gen: 0,
+            detected_encoder: saved.cached_encoder,
             monitors: Arc::from([]),
             saved_monitor_name: saved.monitor_name,
             saved_monitor_index: saved.monitor_index,
@@ -340,12 +410,21 @@ impl RecorderEngine {
             is_recording: false,
             is_replay_armed: false,
             pending_remux: Vec::new(),
+            pending_stops: Vec::new(),
             shut_down: false,
         }
     }
 
-    pub fn probe_hardware_blocking() -> (HardwareEncoder, Vec<MonitorInfo>) {
-        (probe_best_encoder(), enumerate_monitors())
+    pub fn cached_encoder(&self) -> Option<HardwareEncoder> {
+        self.detected_encoder
+    }
+
+    pub fn probe_hardware_blocking(
+        cached_encoder: Option<HardwareEncoder>,
+    ) -> (HardwareEncoder, Vec<MonitorInfo>) {
+        let monitors = enumerate_monitors();
+        let encoder = cached_encoder.unwrap_or_else(probe_best_encoder);
+        (encoder, monitors)
     }
 
     pub fn apply_hardware_probe(&mut self, encoder: HardwareEncoder, monitors: Vec<MonitorInfo>) {
@@ -363,9 +442,13 @@ impl RecorderEngine {
             .or_else(|| monitors.iter().position(|m| m.is_primary))
             .unwrap_or(0);
 
+        let encoder_changed = self.detected_encoder != Some(encoder);
         self.detected_encoder = Some(encoder);
         self.monitors = Arc::from(monitors);
         self.monitor_index = monitor_index;
+        if encoder_changed {
+            self.save_settings();
+        }
 
         let update_ready = self
             .shared
@@ -495,7 +578,7 @@ impl RecorderEngine {
             return Ok(());
         }
 
-        let joining_live_stream = self.session.is_some();
+        let joining_live_stream = self.has_active_or_starting_session();
         let rec_dir = self.output_dir.join("Recordings");
         std::fs::create_dir_all(&rec_dir)?;
         let stamp = Local::now().format("%Y%m%d_%H%M%S");
@@ -855,13 +938,14 @@ impl RecorderEngine {
     pub fn set_fps(&mut self, fps: u32) {
         self.fps = fps;
         self.save_settings();
+        let session_active = self.has_active_or_starting_session();
         let msg = if self.language == Language::SimplifiedChinese {
-            if self.session.is_some() {
+            if session_active {
                 format!("帧率已设为 {fps} FPS（下次捕获时生效）")
             } else {
                 format!("帧率已设为 {fps} FPS")
             }
-        } else if self.session.is_some() {
+        } else if session_active {
             format!("FPS set to {fps} (applies on next capture session)")
         } else {
             format!("FPS set to {fps}")
@@ -872,13 +956,14 @@ impl RecorderEngine {
     pub fn set_bitrate(&mut self, mbps: u32) {
         self.bitrate_mbps = mbps;
         self.save_settings();
+        let session_active = self.has_active_or_starting_session();
         let msg = if self.language == Language::SimplifiedChinese {
-            if self.session.is_some() {
+            if session_active {
                 format!("码率已设为 {mbps} Mbps（下次捕获时生效）")
             } else {
                 format!("码率已设为 {mbps} Mbps")
             }
-        } else if self.session.is_some() {
+        } else if session_active {
             format!("Bitrate set to {mbps} Mbps (applies on next capture session)")
         } else {
             format!("Bitrate set to {mbps} Mbps")
@@ -898,15 +983,16 @@ impl RecorderEngine {
         self.saved_monitor_name = Some(self.monitors[index].name.clone());
         self.save_settings();
         let m = &self.monitors[self.monitor_index];
+        let session_active = self.has_active_or_starting_session();
         let msg = if self.language == Language::SimplifiedChinese {
-            let note = if self.session.is_some() {
+            let note = if session_active {
                 "（下次捕获时生效）"
             } else {
                 ""
             };
             format!("目标显示器：{} ({}x{}){note}", m.name, m.width, m.height)
         } else {
-            let note = if self.session.is_some() {
+            let note = if session_active {
                 " (applies on next capture session)"
             } else {
                 ""
@@ -980,14 +1066,26 @@ impl RecorderEngine {
                     .filter(|c| c.thumbnail.is_none())
                     .map(|c| c.path.clone())
                     .collect();
-                shared.replace_clips(clips);
+                let mut keep_thumbs: Vec<PathBuf> = clips
+                    .iter()
+                    .filter_map(|c| c.thumbnail.clone())
+                    .collect();
+                let mut changed = shared.replace_clips(clips);
                 for path in missing {
                     if ensure_thumbnail_for_file(&path).is_some() {
                         generated = true;
                     }
                 }
                 if generated {
-                    shared.replace_clips(scan_recent_clips(&dir, MAX_RECENT_CLIPS));
+                    let updated = scan_recent_clips(&dir, MAX_RECENT_CLIPS);
+                    keep_thumbs = updated
+                        .iter()
+                        .filter_map(|c| c.thumbnail.clone())
+                        .collect();
+                    changed |= shared.replace_clips(updated);
+                }
+                if changed {
+                    prune_thumbnail_cache(&thumbnail_cache_dir(), &keep_thumbs, 24);
                 }
                 shared.clip_scan_in_flight.store(false, Ordering::SeqCst);
             });
@@ -1112,6 +1210,7 @@ impl RecorderEngine {
             language: self.language,
             output_dir: Some((*self.output_dir).clone()),
             hotkeys: self.hotkeys.clone(),
+            cached_encoder: self.detected_encoder,
         }
     }
 
@@ -1122,9 +1221,31 @@ impl RecorderEngine {
         }
     }
 
+    pub fn poll_session_failure(&mut self) -> bool {
+        if !self.shared.session_start_failed.swap(false, Ordering::AcqRel) {
+            return false;
+        }
+        self.is_recording = false;
+        self.is_replay_armed = false;
+        self.shared.replay_armed.store(false, Ordering::SeqCst);
+        if let Ok(mut sink_guard) = self.shared.file_sink.lock() {
+            if let Some(sink) = sink_guard.take() {
+                let _ = std::fs::remove_file(&sink.ts_path);
+            }
+        }
+        true
+    }
+
+    fn has_active_or_starting_session(&self) -> bool {
+        self.session_state
+            .lock()
+            .ok()
+            .is_some_and(|guard| !matches!(*guard, SessionState::Stopped))
+    }
+
     /// Stops active capture/replay sessions and returns any in-flight MP4 remux
-    /// thread handles so callers (`on_app_quit`, `on_window_should_close`, `Drop`)
-    /// can await clean finalization before process exit.
+    /// and session stop/cancel thread handles so callers (`on_app_quit`,
+    /// `on_window_should_close`, `Drop`) can await clean finalization before exit.
     pub fn shutdown(&mut self) -> Vec<JoinHandle<()>> {
         if self.shut_down {
             return Vec::new();
@@ -1138,7 +1259,9 @@ impl RecorderEngine {
             self.disarm_replay();
         }
         self.maybe_stop_session();
-        std::mem::take(&mut self.pending_remux)
+        let mut handles = std::mem::take(&mut self.pending_remux);
+        handles.extend(std::mem::take(&mut self.pending_stops));
+        handles
     }
 
     pub fn shutdown_and_wait(&mut self) {
@@ -1148,15 +1271,9 @@ impl RecorderEngine {
     }
 
     fn ensure_session_running(&mut self) -> Result<()> {
-        if self.session.is_some() {
+        if self.has_active_or_starting_session() {
             return Ok(());
         }
-
-        if self.detected_encoder.is_none() {
-            let (enc, mons) = Self::probe_hardware_blocking();
-            self.apply_hardware_probe(enc, mons);
-        }
-        let detected_encoder = self.detected_encoder.unwrap_or(HardwareEncoder::X264);
 
         let monitor = self
             .monitors
@@ -1173,220 +1290,360 @@ impl RecorderEngine {
         let width = monitor.width.max(2) & !1;
         let height = monitor.height.max(2) & !1;
         let fps = self.fps.max(15);
+        let bitrate_mbps = self.bitrate_mbps;
+        let cached_encoder = self.detected_encoder;
+        let audio_mixer = self.audio.mixer_handle();
+        let shared = Arc::clone(&self.shared);
+        let session_state = Arc::clone(&self.session_state);
+        let zh = self.language == Language::SimplifiedChinese;
 
+        self.session_gen = self.session_gen.wrapping_add(1);
+        let generation = self.session_gen;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel_bg = Arc::clone(&cancel);
+        shared.session_start_failed.store(false, Ordering::Release);
         self.audio.clear_queues();
-        let shared_frame = Arc::new(Mutex::new(LatestFrame::new(width, height)));
-        let capture_handle =
-            ScreenCaptureHandle::start(monitor.index, fps, Arc::clone(&shared_frame))?;
 
-        let encoder_cfg = EncoderConfig {
-            width,
-            height,
-            fps,
-            bitrate_mbps: self.bitrate_mbps,
-            encoder: detected_encoder,
-        };
-        let pipeline = match FfmpegPipeline::start(&encoder_cfg) {
-            Ok(p) => p,
-            Err(err) => {
-                capture_handle.stop();
-                return Err(err);
-            }
-        };
-
-        let stop_flag = Arc::new(AtomicBool::new(false));
-        let child_arc = Arc::new(Mutex::new(Some(pipeline.child)));
-
-        // 1. Video feeder thread (constant FPS pacing from latest WGC BGRA frame).
-        let mut video_stdin = pipeline.video_stdin;
-        let video_stop = Arc::clone(&stop_flag);
-        let video_frame_ref = Arc::clone(&shared_frame);
-        let video_thread = thread::Builder::new()
-            .name("replay-video-feed".into())
+        let handle = thread::Builder::new()
+            .name("replay-session-start".into())
             .spawn(move || {
-                let frame_interval = Duration::from_nanos(1_000_000_000u64 / u64::from(fps));
-                let target_len = (width * height * 4) as usize;
-                let mut local_bgra = vec![0u8; target_len];
-                let mut next_tick = Instant::now();
-
-                while !video_stop.load(Ordering::Relaxed) {
-                    if let Ok(guard) = video_frame_ref.lock() {
-                        if guard.width == width && guard.height == height && guard.bgra.len() == target_len {
-                            local_bgra.copy_from_slice(&guard.bgra);
+                let reset_state_if_gen = |state: &Arc<Mutex<SessionState>>| {
+                    if let Ok(mut guard) = state.lock() {
+                        if matches!(
+                            &*guard,
+                            SessionState::Starting { generation: g, .. } if *g == generation
+                        ) {
+                            *guard = SessionState::Stopped;
                         }
                     }
-
-                    if video_stdin.write_all(&local_bgra).is_err() {
-                        break;
-                    }
-
-                    next_tick += frame_interval;
-                    let now = Instant::now();
-                    if next_tick > now {
-                        thread::sleep(next_tick - now);
-                    } else if now.saturating_duration_since(next_tick) > frame_interval * 4 {
-                        next_tick = now;
-                    }
-                }
-                drop(video_stdin);
-            })
-            .ok();
-
-        // 2. Audio feeder thread (20 ms paced stereo s16le over Windows Named Pipe).
-        let audio_pipe = pipeline.audio_pipe;
-        let audio_pipe_path = pipeline.audio_pipe_path;
-        let audio_mixer = self.audio.mixer_handle();
-        let audio_stop = Arc::clone(&stop_flag);
-        let audio_thread = thread::Builder::new()
-            .name("replay-audio-feed".into())
-            .spawn(move || {
-                let Ok(mut pipe_file) = audio_pipe.wait_for_client() else {
-                    return;
                 };
-                if audio_stop.load(Ordering::Relaxed) {
+
+                let report_failure = |err: anyhow::Error| {
+                    if cancel_bg.load(Ordering::Acquire) {
+                        reset_state_if_gen(&session_state);
+                        return;
+                    }
+                    if let Ok(mut sink_guard) = shared.file_sink.lock() {
+                        if let Some(sink) = sink_guard.take() {
+                            let _ = std::fs::remove_file(&sink.ts_path);
+                        }
+                    }
+                    shared.replay_armed.store(false, Ordering::SeqCst);
+                    let msg = if zh {
+                        format!("无法启动捕获会话：{err}")
+                    } else {
+                        format!("Failed to start capture session: {err}")
+                    };
+                    shared.set_status(msg);
+                    shared.session_start_failed.store(true, Ordering::Release);
+                    reset_state_if_gen(&session_state);
+                };
+
+                let detected_encoder = cached_encoder.unwrap_or_else(probe_best_encoder);
+                if cancel_bg.load(Ordering::Acquire) {
+                    reset_state_if_gen(&session_state);
                     return;
                 }
 
-                let chunk_interval = Duration::from_millis(20);
-                let mut pcm = Vec::with_capacity(audio::CHUNK_SAMPLES_20MS * 2);
-                let mut next_tick = Instant::now();
-
-                while !audio_stop.load(Ordering::Relaxed) {
-                    audio_mixer.pull_20ms_s16le(&mut pcm);
-                    if pipe_file.write_all(&pcm).is_err() {
-                        break;
+                // Allocate the full BGRA frame buffer off the UI thread.
+                let shared_frame = Arc::new(Mutex::new(LatestFrame::new(width, height)));
+                let capture_handle = match ScreenCaptureHandle::start(
+                    monitor.index,
+                    fps,
+                    Arc::clone(&shared_frame),
+                ) {
+                    Ok(cap) => cap,
+                    Err(err) => {
+                        report_failure(err);
+                        return;
                     }
-                    next_tick += chunk_interval;
-                    let now = Instant::now();
-                    if next_tick > now {
-                        thread::sleep(next_tick - now);
-                    } else if now.saturating_duration_since(next_tick) > chunk_interval * 5 {
-                        next_tick = now;
-                    }
+                };
+                if cancel_bg.load(Ordering::Acquire) {
+                    capture_handle.stop();
+                    reset_state_if_gen(&session_state);
+                    return;
                 }
-                drop(pipe_file);
-            })
-            .ok();
 
-        // 3. MPEG-TS stdout fan-out thread → FileWriterSink + ReplayRingBuffer.
-        let mut ts_stdout = pipeline.ts_stdout;
-        let shared = Arc::clone(&self.shared);
-        let demux_stop = Arc::clone(&stop_flag);
-        let last_stderr = pipeline.last_stderr;
-        let demux_thread = thread::Builder::new()
-            .name("replay-ts-fanout".into())
-            .spawn(move || {
-                let mut demux = TsDemuxer::new();
-                let mut read_buf = vec![0u8; 64 * 1024];
-                let mut write_leftover = Vec::<u8>::with_capacity(TS_PACKET_SIZE * 4);
-                let mut total_read = 0u64;
+                let encoder_cfg = EncoderConfig {
+                    width,
+                    height,
+                    fps,
+                    bitrate_mbps,
+                    encoder: detected_encoder,
+                };
+                let mut pipeline = match FfmpegPipeline::start(&encoder_cfg) {
+                    Ok(p) => p,
+                    Err(err) => {
+                        capture_handle.stop();
+                        report_failure(err);
+                        return;
+                    }
+                };
+                if cancel_bg.load(Ordering::Acquire) {
+                    capture_handle.stop();
+                    encoder::unblock_pipe(&pipeline.audio_pipe_path);
+                    drop(pipeline.video_stdin);
+                    drop(pipeline.audio_pipe);
+                    let _ = pipeline.child.kill();
+                    let _ = pipeline.child.wait();
+                    reset_state_if_gen(&session_state);
+                    return;
+                }
 
-                loop {
-                    match ts_stdout.read(&mut read_buf) {
-                        Ok(0) => break,
-                        Ok(n) => {
-                            total_read += n as u64;
-                            let chunk = &read_buf[..n];
+                let stop_flag = Arc::new(AtomicBool::new(false));
+                let child_arc = Arc::new(Mutex::new(Some(pipeline.child)));
 
-                            // Update TS demuxer & ring buffer.
-                            let gops = demux.push(chunk);
-                            if let Some(headers) = demux.headers() {
-                                if let Ok(mut hdr) = shared.cached_headers.lock() {
-                                    *hdr = Some(headers);
+                // 1. Video feeder thread (constant FPS pacing from latest WGC BGRA frame).
+                let mut video_stdin = pipeline.video_stdin;
+                let video_stop = Arc::clone(&stop_flag);
+                let video_frame_ref = Arc::clone(&shared_frame);
+                let video_thread = thread::Builder::new()
+                    .name("replay-video-feed".into())
+                    .spawn(move || {
+                        let frame_interval = Duration::from_nanos(1_000_000_000u64 / u64::from(fps));
+                        let target_len = (width * height * 4) as usize;
+                        let mut local_bgra = vec![0u8; target_len];
+                        let mut next_tick = Instant::now();
+
+                        while !video_stop.load(Ordering::Relaxed) {
+                            if let Ok(guard) = video_frame_ref.lock() {
+                                if guard.width == width
+                                    && guard.height == height
+                                    && guard.bgra.len() == target_len
+                                {
+                                    local_bgra.copy_from_slice(&guard.bgra);
                                 }
                             }
 
-                            if shared.replay_armed.load(Ordering::Relaxed) {
-                                if let Ok(mut rb) = shared.ring_buffer.lock() {
-                                    rb.set_headers(demux.pat, demux.pmt);
-                                    for seg in gops {
-                                        rb.push_segment(seg);
-                                    }
-                                }
-                            } else if !gops.is_empty() {
-                                // Discard GOPs cleanly while replay isn't armed.
+                            if video_stdin.write_all(&local_bgra).is_err() {
+                                break;
                             }
 
-                            // Fan-out to active Regular Recording sink (aligned on TS packets).
-                            write_leftover.extend_from_slice(chunk);
-                            let mut off = 0usize;
-                            let video_pid = demux.video_pid;
-                            if let Ok(mut sink_guard) = shared.file_sink.lock() {
-                                if let Some(sink) = sink_guard.as_mut() {
-                                    while write_leftover.len().saturating_sub(off) >= TS_PACKET_SIZE {
-                                        if write_leftover[off] != TS_SYNC_BYTE {
-                                            off += 1;
-                                            continue;
+                            next_tick += frame_interval;
+                            let now = Instant::now();
+                            if next_tick > now {
+                                thread::sleep(next_tick - now);
+                            } else if now.saturating_duration_since(next_tick) > frame_interval * 4 {
+                                next_tick = now;
+                            }
+                        }
+                        drop(video_stdin);
+                    })
+                    .ok();
+
+                // 2. Audio feeder thread (20 ms paced stereo s16le over Windows Named Pipe).
+                let audio_pipe = pipeline.audio_pipe;
+                let audio_pipe_path = pipeline.audio_pipe_path;
+                let audio_stop = Arc::clone(&stop_flag);
+                let audio_thread = thread::Builder::new()
+                    .name("replay-audio-feed".into())
+                    .spawn(move || {
+                        let Ok(mut pipe_file) = audio_pipe.wait_for_client() else {
+                            return;
+                        };
+                        if audio_stop.load(Ordering::Relaxed) {
+                            return;
+                        }
+
+                        let chunk_interval = Duration::from_millis(20);
+                        let mut pcm = Vec::with_capacity(audio::CHUNK_SAMPLES_20MS * 2);
+                        let mut next_tick = Instant::now();
+
+                        while !audio_stop.load(Ordering::Relaxed) {
+                            audio_mixer.pull_20ms_s16le(&mut pcm);
+                            if pipe_file.write_all(&pcm).is_err() {
+                                break;
+                            }
+                            next_tick += chunk_interval;
+                            let now = Instant::now();
+                            if next_tick > now {
+                                thread::sleep(next_tick - now);
+                            } else if now.saturating_duration_since(next_tick) > chunk_interval * 5 {
+                                next_tick = now;
+                            }
+                        }
+                        drop(pipe_file);
+                    })
+                    .ok();
+
+                // 3. MPEG-TS stdout fan-out thread → FileWriterSink + ReplayRingBuffer.
+                let mut ts_stdout = pipeline.ts_stdout;
+                let demux_shared = Arc::clone(&shared);
+                let demux_stop = Arc::clone(&stop_flag);
+                let last_stderr = pipeline.last_stderr;
+                let demux_thread = thread::Builder::new()
+                    .name("replay-ts-fanout".into())
+                    .spawn(move || {
+                        let mut demux = TsDemuxer::new();
+                        let mut read_buf = vec![0u8; 64 * 1024];
+                        let mut write_leftover = Vec::<u8>::with_capacity(TS_PACKET_SIZE * 4);
+                        let mut total_read = 0u64;
+
+                        loop {
+                            match ts_stdout.read(&mut read_buf) {
+                                Ok(0) => break,
+                                Ok(n) => {
+                                    total_read += n as u64;
+                                    let chunk = &read_buf[..n];
+
+                                    // Update TS demuxer & ring buffer.
+                                    let gops = demux.push(chunk);
+                                    if let Some(headers) = demux.headers() {
+                                        if let Ok(mut hdr) = demux_shared.cached_headers.lock() {
+                                            *hdr = Some(headers);
                                         }
-                                        let pkt: &[u8; TS_PACKET_SIZE] = write_leftover
-                                            [off..off + TS_PACKET_SIZE]
-                                            .try_into()
-                                            .expect("slice len checked");
-                                        off += TS_PACKET_SIZE;
+                                    }
 
-                                        if sink.waiting_for_keyframe {
-                                            let pid = (((pkt[1] & 0x1F) as u16) << 8) | (pkt[2] as u16);
-                                            if pid == video_pid && has_random_access_indicator(pkt) {
-                                                sink.waiting_for_keyframe = false;
-                                            } else {
-                                                continue;
+                                    if demux_shared.replay_armed.load(Ordering::Relaxed) {
+                                        if let Ok(mut rb) = demux_shared.ring_buffer.lock() {
+                                            rb.set_headers(demux.pat, demux.pmt);
+                                            for seg in gops {
+                                                rb.push_segment(seg);
                                             }
                                         }
+                                    } else if !gops.is_empty() {
+                                        // Discard GOPs cleanly while replay isn't armed.
+                                    }
 
-                                        if sink.writer.write_all(pkt).is_ok() {
-                                            sink.bytes_written += TS_PACKET_SIZE as u64;
+                                    // Fan-out to active Regular Recording sink (aligned on TS packets).
+                                    write_leftover.extend_from_slice(chunk);
+                                    let mut off = 0usize;
+                                    let video_pid = demux.video_pid;
+                                    if let Ok(mut sink_guard) = demux_shared.file_sink.lock() {
+                                        if let Some(sink) = sink_guard.as_mut() {
+                                            while write_leftover.len().saturating_sub(off)
+                                                >= TS_PACKET_SIZE
+                                            {
+                                                if write_leftover[off] != TS_SYNC_BYTE {
+                                                    off += 1;
+                                                    continue;
+                                                }
+                                                let pkt: &[u8; TS_PACKET_SIZE] = write_leftover
+                                                    [off..off + TS_PACKET_SIZE]
+                                                    .try_into()
+                                                    .expect("slice len checked");
+                                                off += TS_PACKET_SIZE;
+
+                                                if sink.waiting_for_keyframe {
+                                                    let pid = (((pkt[1] & 0x1F) as u16) << 8)
+                                                        | (pkt[2] as u16);
+                                                    if pid == video_pid
+                                                        && has_random_access_indicator(pkt)
+                                                    {
+                                                        sink.waiting_for_keyframe = false;
+                                                    } else {
+                                                        continue;
+                                                    }
+                                                }
+
+                                                if sink.writer.write_all(pkt).is_ok() {
+                                                    sink.bytes_written += TS_PACKET_SIZE as u64;
+                                                }
+                                            }
+                                        } else {
+                                            // No active file sink; drop buffered slice immediately.
+                                            off = write_leftover.len();
                                         }
                                     }
-                                } else {
-                                    // No active file sink; drop buffered slice immediately.
-                                    off = write_leftover.len();
+                                    if off > 0 {
+                                        write_leftover.drain(0..off);
+                                    }
+                                }
+                                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {
+                                    continue
+                                }
+                                Err(_) => break,
+                            }
+                        }
+
+                        if let Some(last) = demux.flush() {
+                            if demux_shared.replay_armed.load(Ordering::Relaxed) {
+                                if let Ok(mut rb) = demux_shared.ring_buffer.lock() {
+                                    rb.push_segment(last);
                                 }
                             }
-                            if off > 0 {
-                                write_leftover.drain(0..off);
-                            }
                         }
-                        Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
-                        Err(_) => break,
-                    }
-                }
 
-                if let Some(last) = demux.flush() {
-                    if shared.replay_armed.load(Ordering::Relaxed) {
-                        if let Ok(mut rb) = shared.ring_buffer.lock() {
-                            rb.push_segment(last);
+                        if total_read == 0 && !demux_stop.load(Ordering::Relaxed) {
+                            let err_msg = last_stderr
+                                .lock()
+                                .ok()
+                                .and_then(|g| g.clone())
+                                .unwrap_or_else(|| "FFmpeg exited with no output".into());
+                            demux_shared.set_status(format!("Encoder error: {err_msg}"));
                         }
-                    }
-                }
+                    })
+                    .ok();
 
-                if total_read == 0 && !demux_stop.load(Ordering::Relaxed) {
-                    let err_msg = last_stderr
-                        .lock()
-                        .ok()
-                        .and_then(|g| g.clone())
-                        .unwrap_or_else(|| "FFmpeg exited with no output".into());
-                    shared.set_status(format!("Encoder error: {err_msg}"));
+                let session = CaptureSession {
+                    stop_flag,
+                    audio_pipe_path,
+                    capture_handle: Some(capture_handle),
+                    video_thread,
+                    audio_thread,
+                    demux_thread,
+                    child: child_arc,
+                };
+
+                let installed = if let Ok(mut guard) = session_state.lock() {
+                    let matches_active = matches!(
+                        &*guard,
+                        SessionState::Starting { generation: g, .. } if *g == generation
+                    );
+                    if matches_active && !cancel_bg.load(Ordering::Acquire) {
+                        *guard = SessionState::Running { session };
+                        return;
+                    }
+                    false
+                } else {
+                    false
+                };
+
+                if !installed {
+                    session.stop();
                 }
             })
-            .ok();
+            .context("Failed to spawn capture startup thread")?;
 
-        self.session = Some(CaptureSession {
-            stop_flag,
-            audio_pipe_path,
-            capture_handle: Some(capture_handle),
-            video_thread,
-            audio_thread,
-            demux_thread,
-            child: child_arc,
-        });
+        if let Ok(mut guard) = self.session_state.lock() {
+            *guard = SessionState::Starting {
+                generation,
+                cancel,
+                handle: Some(handle),
+            };
+        }
 
         Ok(())
     }
 
     fn maybe_stop_session(&mut self) {
         if !self.is_recording && !self.is_replay_armed {
-            if let Some(session) = self.session.take() {
-                session.stop();
+            self.pending_stops.retain(|h| !h.is_finished());
+            let prev = self
+                .session_state
+                .lock()
+                .ok()
+                .map(|mut guard| std::mem::replace(&mut *guard, SessionState::Stopped))
+                .unwrap_or(SessionState::Stopped);
+
+            match prev {
+                SessionState::Stopped => {}
+                SessionState::Starting {
+                    cancel, handle, ..
+                } => {
+                    cancel.store(true, Ordering::SeqCst);
+                    if let Some(h) = handle {
+                        self.pending_stops.push(h);
+                    }
+                }
+                SessionState::Running { session, .. } => {
+                    if let Ok(h) = thread::Builder::new()
+                        .name("replay-session-stop".into())
+                        .spawn(move || session.stop())
+                    {
+                        self.pending_stops.push(h);
+                    }
+                }
             }
             if let Ok(mut hdr) = self.shared.cached_headers.lock() {
                 *hdr = None;
@@ -1404,11 +1661,11 @@ impl Drop for RecorderEngine {
 pub fn default_output_dir() -> PathBuf {
     if let Some(user_dirs) = UserDirs::new() {
         if let Some(videos) = user_dirs.video_dir() {
-            return videos.join("ReplayCast");
+            return videos.join("Fluent Cast");
         }
-        return user_dirs.home_dir().join("Videos").join("ReplayCast");
+        return user_dirs.home_dir().join("Videos").join("Fluent Cast");
     }
-    PathBuf::from("ReplayCastOutput")
+    PathBuf::from("FluentCastOutput")
 }
 
 pub fn format_bytes(bytes: u64) -> String {
@@ -1462,7 +1719,7 @@ mod tests {
         .expect("FfmpegPipeline should start");
 
         let temp_dir = std::env::temp_dir().join(format!(
-            "replay_cast_e2e_{}",
+            "fluent_cast_e2e_{}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&temp_dir);
@@ -1593,7 +1850,7 @@ mod tests {
 
     #[test]
     fn scan_recent_clips_finds_sorts_and_filters_mp4s() {
-        let dir = std::env::temp_dir().join(format!("replay_cast_scan_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fluent_cast_scan_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let rec_dir = dir.join("Recordings");
         let rep_dir = dir.join("Replays");
@@ -1627,6 +1884,74 @@ mod tests {
                 .expect("write extra mp4");
         }
         assert_eq!(scan_recent_clips(&dir, MAX_RECENT_CLIPS).len(), 6);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn replace_clips_skips_revision_bump_when_unchanged() {
+        let clip_a = SavedClip {
+            path: PathBuf::from("C:\\Clips\\a.mp4"),
+            filename: "a.mp4".into(),
+            kind: ClipKind::Recording,
+            size_bytes: 1024,
+            saved_at: "12:00:00".into(),
+            thumbnail: None,
+        };
+        let clip_b = SavedClip {
+            path: PathBuf::from("C:\\Clips\\b.mp4"),
+            filename: "b.mp4".into(),
+            kind: ClipKind::Replay,
+            size_bytes: 2048,
+            saved_at: "12:01:00".into(),
+            thumbnail: Some(PathBuf::from("C:\\Cache\\b.jpg")),
+        };
+        let shared = SharedEngineData {
+            ring_buffer: Mutex::new(ReplayRingBuffer::new(Duration::from_secs(30))),
+            file_sink: Mutex::new(None),
+            replay_armed: AtomicBool::new(false),
+            session_start_failed: AtomicBool::new(false),
+            recent_clips: Mutex::new(Arc::from(vec![clip_a.clone(), clip_b.clone()])),
+            clip_scan_in_flight: AtomicBool::new(false),
+            status_message: Mutex::new(Arc::from("Ready")),
+            cached_headers: Mutex::new(None),
+            revision: AtomicU64::new(7),
+        };
+
+        assert!(!shared.replace_clips(vec![clip_a.clone(), clip_b]));
+        assert_eq!(shared.revision.load(Ordering::Acquire), 7);
+
+        assert!(shared.replace_clips(vec![clip_a]));
+        assert_eq!(shared.revision.load(Ordering::Acquire), 8);
+    }
+
+    #[test]
+    fn prune_thumbnail_cache_keeps_active_and_caps_inactive() {
+        let dir = std::env::temp_dir().join(format!("fluent_cast_prune_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp cache dir");
+
+        let active = dir.join("Active.JPG");
+        let old1 = dir.join("old1.jpg");
+        let old2 = dir.join("old2.jpg");
+        let newest = dir.join("newest.jpg");
+        let keep_other = dir.join("notes.txt");
+
+        std::fs::write(&active, b"a").expect("write active");
+        std::fs::write(&keep_other, b"t").expect("write txt");
+        std::fs::write(&old1, b"1").expect("write old1");
+        std::thread::sleep(Duration::from_millis(30));
+        std::fs::write(&old2, b"2").expect("write old2");
+        std::thread::sleep(Duration::from_millis(30));
+        std::fs::write(&newest, b"3").expect("write newest");
+
+        prune_thumbnail_cache(&dir, &[dir.join("active.jpg")], 1);
+
+        assert!(active.exists(), "active thumbnail should be kept");
+        assert!(keep_other.exists(), "non-jpg file should be untouched");
+        assert!(newest.exists(), "newest inactive thumbnail should be kept");
+        assert!(!old1.exists(), "oldest inactive thumbnail should be pruned");
+        assert!(!old2.exists(), "second-oldest inactive thumbnail should be pruned");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

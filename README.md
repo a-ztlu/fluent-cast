@@ -1,4 +1,4 @@
-# ReplayCast
+# Fluent Cast
 
 An open-source Windows gameplay recorder and **Instant Replay** app built with **Rust** and **GPUI**, styled with a compact **Fluent Design 2 / WinUI 3** interface.
 
@@ -10,14 +10,14 @@ An open-source Windows gameplay recorder and **Instant Replay** app built with *
   - Run both modes **simultaneously** off a single GPU encoding session.
 - **Live WASAPI Audio Capture (`cpal`)**
   - Toggle **System Sound** and **Microphone** independently (`Both`, `System Only`, `Mic Only`, or `None`) while running.
-  - Mixed to 48 kHz stereo `s16le` PCM over a Windows Named Pipe (`\\.\pipe\replay_cast_audio_*`) with silence padding so silent audio never stalls A/V sync.
+  - Mixed to 48 kHz stereo `s16le` PCM over a Windows Named Pipe (`\\.\pipe\fluent_cast_audio_*`) with silence padding so silent audio never stalls A/V sync.
   - Built-in collapsible **Audio Test** panel with live smoothed RMS level meters.
 - **Native Windows Graphics Capture (`windows-capture`)**
   - Uses Windows Graphics Capture (WGC) with multi-monitor selection, cursor capture, configurable FPS (`30` / `60`), and video bitrate (`8` / `15` / `25` Mbps).
 - **Auto-Probed Hardware H.264 Encoding (`ffmpeg`)**
   - Picks the best available encoder at startup: `h264_nvenc` → `h264_amf` → `h264_qsv` → `h264_mf` → `libx264`.
-- **Fluent Design 2 / WinUI 3 Interface (`gpui 0.2.2`)**
-  - Compact two-page portrait layout (**Main** & **Settings**) with translucent Mica/Acrylic backdrop, custom titlebar (Minimize & Close only), `System` / `Dark` / `Light` theme support, and **English / 简体中文** localization (auto-detects Windows display language on first launch).
+- **Fluent Design 2 / WinUI 3 Interface (`gpui 0.3.0` + `gpui_platform 0.3.0`)**
+  - Compact two-page portrait layout (**Main** & **Settings**) with native Windows 11 **Mica** backdrop, custom titlebar (Minimize & Close only), `System` / `Dark` / `Light` theme support, and **English / 简体中文** localization (auto-detects Windows display language on first launch).
   - Inner clockwise blue progress ring around the Instant Replay tile starting at the top-left corner.
   - Functional floating WinUI dropdown menus, 5-stop Replay Length timeline, and smooth eased transitions.
   - **Recent Clips:** Click a clip card to open the `.mp4` directly in your default player, or click the folder button to reveal it in Explorer.
@@ -30,7 +30,7 @@ An open-source Windows gameplay recorder and **Instant Replay** app built with *
 
 | Default Hotkey | Action |
 | :--- | :--- |
-| `Alt+Z` | Open / Hide ReplayCast window |
+| `Alt+Z` | Open / Hide Fluent Cast window |
 | `Alt+F8` | Enable / Disable Instant Replay |
 | `Alt+F9` | Start / Stop Regular Recording |
 | `Alt+F10` | Save Instant Replay snapshot |
@@ -58,7 +58,7 @@ All shortcuts can be rebound in **Settings → Hotkeys** to any `Ctrl` / `Alt` /
 
 ```text
 src/
-├── main.rs                 # GPUI bootstrap, Acrylic/Mica window setup, Win32 style tweaks
+├── main.rs                 # GPUI bootstrap, native Mica window setup, Win32 style tweaks
 ├── engine/
 │   ├── mod.rs              # RecorderEngine orchestration, shared capture/encode fan-out
 │   ├── audio.rs            # WASAPI loopback + mic capture, resampling, mixer, RMS meters
@@ -70,9 +70,9 @@ src/
 │   ├── hotkeys.rs          # Global Win32 RegisterHotKey thread, live reload, conflict checks
 │   └── settings.rs         # Atomic JSON persistence and sanitization
 └── ui/
-    ├── mod.rs              # ReplayApp view, lifecycle hooks, smart polling, animations
+    ├── mod.rs              # FluentCastApp view, lifecycle hooks, smart polling, animations
     ├── components.rs       # Reusable RenderOnce Fluent 2 / WinUI 3 components
-    ├── titlebar.rs         # Custom 36px Mica/Acrylic titlebar and caption buttons
+    ├── titlebar.rs         # Custom 36px Mica titlebar and caption buttons
     ├── main_page.rs        # Main page tiles, progress ring, Recent Clips, Info panel
     ├── settings_page.rs    # Settings page, dropdowns, Replay Length, Hotkeys
     ├── i18n.rs             # English and Simplified Chinese (简体中文) string tables
@@ -95,26 +95,26 @@ Using the GNU toolchain + Scoop MinGW:
 ```powershell
 $env:PATH = "$env:USERPROFILE\scoop\apps\mingw\current\bin;$env:PATH"
 
-# Run in release-optimized mode (compiles HLSL shaders at runtime via d3dcompiler_47.dll)
-cargo +stable-x86_64-pc-windows-gnu run --profile release-nofxc
+# Run in release mode
+cargo +stable-x86_64-pc-windows-gnu run --release
 
-# Build the executable
-cargo +stable-x86_64-pc-windows-gnu build --profile release-nofxc
+# Build the release executable
+cargo +stable-x86_64-pc-windows-gnu build --release
 
 # Run unit & integration tests
 cargo +stable-x86_64-pc-windows-gnu test --offline
 ```
 
-> **Note on `fxc.exe` / Windows SDK:** `gpui 0.2.2` uses `fxc.exe` from the Windows 10/11 SDK to precompile HLSL shaders for a standard `--release` build. The `release-nofxc` profile keeps full release optimizations while compiling shaders at runtime via `d3dcompiler_47.dll`. If the Windows SDK is installed (and `fxc.exe` is on `PATH` or set via `GPUI_FXC_PATH`), you can also build with `--release`.
+> **Note on D3D11 Shaders / Windows SDK `fxc.exe`:** `gpui 0.3.0` embeds precompiled D3D11 `.cso` shaders at build time. If the Windows 10/11 SDK (`fxc.exe`) is not installed, run `pwsh -NoProfile -File .\scripts\compile-d3d11-shaders.ps1` once after `cargo fetch` to compile the exact shaders into `.shaders\d3d11` using Windows's built-in `d3dcompiler_47.dll`, and set `GPUI_SHADERS_DIR` (or add `[env] GPUI_SHADERS_DIR = { value = ".shaders/d3d11", relative = true }` to `.cargo/config.toml`). If `fxc.exe` is installed (or specified via `GPUI_FXC_PATH`), `cargo build --release` works with no extra setup.
 
 ## Configuration & Output Paths
 
-- **Settings file:** `%APPDATA%\ReplayCast\config\settings.json`
-- **Default output folder:** `%USERPROFILE%\Videos\ReplayCast\{Recordings,Replays}\` (changeable in **Settings → Output Folder**)
+- **Settings file:** `%APPDATA%\Fluent Cast\config\settings.json`
+- **Default output folder:** `%USERPROFILE%\Videos\Fluent Cast\{Recordings,Replays}\` (changeable in **Settings → Output Folder**)
 
 ## Third-Party Credits
 
-- **[GPUI](https://github.com/zed-industries/zed)** — GPU-accelerated UI framework
+- **[GPUI](https://github.com/zed-industries/gpui)** — GPU-accelerated UI framework
 - **[windows-capture](https://github.com/NiiightmareXD/windows-capture)** — Windows Graphics Capture bindings
 - **[cpal](https://github.com/RustAudio/cpal)** — Cross-platform audio I/O (WASAPI backend)
 - **[FFmpeg](https://ffmpeg.org/)** — Hardware H.264/AAC encoding and fast MP4 remuxing

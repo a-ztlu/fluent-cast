@@ -99,15 +99,15 @@ impl RenderOnce for SettingsCard {
                             .gap_0p5()
                             .child(
                                 div()
-                                    .text_size(px(13.0))
+                                    .text_sm()
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(t.text_primary)
                                     .child(self.title),
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.0))
-                                    .text_color(t.text_tertiary)
+                                    .text_xs()
+                                    .text_color(t.text_secondary)
                                     .truncate()
                                     .child(self.description),
                             ),

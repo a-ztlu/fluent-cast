@@ -10,11 +10,13 @@ pub struct Strings {
     // Main page
     pub ready: &'static str,
     pub record: &'static str,
+    pub record_tile_desc: &'static str,
     pub stop: &'static str,
-    pub instant_replay_line1: &'static str,
-    pub instant_replay_line2: Option<&'static str>,
+    // Mode tile labels stay single-line across all localizations so icons stay horizontally aligned.
+    pub instant_replay: &'static str,
     pub recent_clips: &'static str,
     pub no_clips_yet: &'static str,
+    pub clip_missing_refreshed: &'static str,
     pub open_folder: &'static str,
     pub about_title: &'static str,
     pub open: &'static str,
@@ -76,13 +78,14 @@ pub struct Strings {
 pub const EN: Strings = Strings {
     ready: "Ready",
     record: "Record",
+    record_tile_desc: "Start recording screen",
     stop: "Stop",
-    instant_replay_line1: "Instant",
-    instant_replay_line2: Some("Replay"),
+    instant_replay: "Instant Replay",
     recent_clips: "Recent Clips",
     no_clips_yet: "No clips yet",
+    clip_missing_refreshed: "Clip was moved or deleted — list refreshed",
     open_folder: "Open folder",
-    about_title: "About ReplayCast",
+    about_title: "About Fluent Cast",
     open: "Open",
     change: "Change",
     settings: "Settings",
@@ -113,11 +116,11 @@ pub const EN: Strings = Strings {
     hardware_encoder: "Hardware Encoder",
     hardware_encoder_desc: "Auto-detected low-latency H.264",
     output_folder: "Output Folder",
-    select_output_folder_prompt: "Select ReplayCast Output Folder",
+    select_output_folder_prompt: "Select Fluent Cast Output Folder",
     reset_defaults: "Reset defaults",
     press_keys: "Press keys...",
     hotkey_open_app: "Open / Hide App",
-    hotkey_open_app_desc: "Bring ReplayCast to front or minimize",
+    hotkey_open_app_desc: "Bring Fluent Cast to front or minimize",
     hotkey_replay: "Instant Replay",
     hotkey_replay_desc: "Arm or disarm rolling replay buffer",
     hotkey_record: "Record",
@@ -136,13 +139,14 @@ pub const EN: Strings = Strings {
 pub const ZH_CN: Strings = Strings {
     ready: "就绪",
     record: "录制",
+    record_tile_desc: "开始录制屏幕",
     stop: "停止",
-    instant_replay_line1: "即时回放",
-    instant_replay_line2: None,
+    instant_replay: "即时回放",
     recent_clips: "最近片段",
     no_clips_yet: "暂无片段",
+    clip_missing_refreshed: "视频已被移动或删除，已刷新列表",
     open_folder: "打开目录",
-    about_title: "关于 ReplayCast",
+    about_title: "关于 Fluent Cast",
     open: "打开",
     change: "更改",
     settings: "设置",
@@ -173,11 +177,11 @@ pub const ZH_CN: Strings = Strings {
     hardware_encoder: "硬件编码器",
     hardware_encoder_desc: "自动检测的低延迟 H.264",
     output_folder: "保存目录",
-    select_output_folder_prompt: "选择 ReplayCast 保存目录",
+    select_output_folder_prompt: "选择 Fluent Cast 保存目录",
     reset_defaults: "恢复默认",
     press_keys: "请按键...",
     hotkey_open_app: "显示 / 隐藏窗口",
-    hotkey_open_app_desc: "唤出 ReplayCast 或最小化窗口",
+    hotkey_open_app_desc: "唤出 Fluent Cast 或最小化窗口",
     hotkey_replay: "即时回放",
     hotkey_replay_desc: "开启或关闭内存回放缓存",
     hotkey_record: "开始 / 停止录制",
@@ -222,6 +226,14 @@ impl Strings {
             HotkeySlot::ToggleReplay => self.hotkey_replay,
             HotkeySlot::ToggleRecording => self.hotkey_record,
             HotkeySlot::SaveReplay => self.hotkey_save,
+        }
+    }
+
+    pub fn replay_tile_desc(&self, secs: u64) -> String {
+        if self.is_zh {
+            format!("保存最近 {secs} 秒")
+        } else {
+            format!("Save last {secs} seconds")
         }
     }
 
@@ -299,8 +311,12 @@ mod tests {
         assert_eq!(zh.theme_label(ThemeMode::System), "跟随系统");
         assert_eq!(en.clip_kind_label(ClipKind::Replay), "REPLAY");
         assert_eq!(zh.clip_kind_label(ClipKind::Replay), "回放");
-        assert!(en.instant_replay_line2.is_some());
-        assert!(zh.instant_replay_line2.is_none());
+        assert_eq!(en.instant_replay, "Instant Replay");
+        assert_eq!(zh.instant_replay, "即时回放");
+        assert_eq!(en.record_tile_desc, "Start recording screen");
+        assert_eq!(zh.record_tile_desc, "开始录制屏幕");
+        assert_eq!(en.replay_tile_desc(30), "Save last 30 seconds");
+        assert_eq!(zh.replay_tile_desc(30), "保存最近 30 秒");
         assert!(zh.save_replay_bar(12.0, "Alt+F10").contains("保存回放"));
         assert!(zh
             .info_hotkeys_summary("Alt+Z", "Alt+F8", "Alt+F9", "Alt+F10")

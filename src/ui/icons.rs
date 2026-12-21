@@ -1,12 +1,17 @@
 //! Embedded SVG icon registry (`EmbeddedAssets`) implementing GPUI's
-//! `AssetSource`. Bundles 24 official MIT-licensed Microsoft Fluent UI System
-//! Icons and crisp titlebar glyphs directly into the executable and provides
-//! the `fluent_icon` rendering helper.
+//! `AssetSource`. Bundles 27 embedded SVG icons (official MIT-licensed
+//! Microsoft Fluent UI System Icons, crisp titlebar glyphs, and full-color
+//! hero tile artwork) directly into the executable and provides the
+//! `fluent_icon` and `color_svg_icon` rendering helpers.
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use anyhow::Result;
-use gpui::{px, svg, AssetSource, IntoElement, Rgba, SharedString, Styled};
+use gpui::{
+    img, px, svg, AssetSource, IntoElement, ObjectFit, RenderImage, Rgba, SharedString, Styled,
+    StyledImage,
+};
 
 pub const ICON_VIDEO: &str = "icons/video.svg";
 pub const ICON_RECORD: &str = "icons/record.svg";
@@ -30,6 +35,9 @@ pub const ICON_KEYBOARD: &str = "icons/keyboard.svg";
 pub const ICON_CHEVRON_DOWN: &str = "icons/chevron_down.svg";
 pub const ICON_CHEVRON_UP: &str = "icons/chevron_up.svg";
 pub const ICON_CHEVRON_LEFT: &str = "icons/chevron_left.svg";
+pub const ICON_CHEVRON_RIGHT: &str = "icons/chevron_right.svg";
+pub const ICON_RECORD_GLOW: &str = "icons/record_glow.svg";
+pub const ICON_REPLAY_GLOW: &str = "icons/app_icon.svg";
 pub const ICON_WIN_MIN: &str = "icons/win_min.svg";
 pub const ICON_WIN_CLOSE: &str = "icons/win_close.svg";
 
@@ -99,6 +107,18 @@ const ALL_ICONS: &[(&str, &[u8])] = &[
         include_bytes!("../../assets/icons/chevron_left.svg"),
     ),
     (
+        ICON_CHEVRON_RIGHT,
+        include_bytes!("../../assets/icons/chevron_right.svg"),
+    ),
+    (
+        ICON_RECORD_GLOW,
+        include_bytes!("../../assets/icons/record_glow.svg"),
+    ),
+    (
+        ICON_REPLAY_GLOW,
+        include_bytes!("../../assets/icons/app_icon.svg"),
+    ),
+    (
         ICON_WIN_MIN,
         include_bytes!("../../assets/icons/win_min.svg"),
     ),
@@ -108,7 +128,7 @@ const ALL_ICONS: &[(&str, &[u8])] = &[
     ),
 ];
 
-/// Embeds all Fluent UI System Icon SVGs directly inside `replay-cast.exe`.
+/// Embeds all Fluent UI System Icon SVGs directly inside `fluent-cast.exe`.
 pub struct EmbeddedAssets;
 
 impl AssetSource for EmbeddedAssets {
@@ -131,9 +151,33 @@ impl AssetSource for EmbeddedAssets {
     }
 }
 
+/// Returns the raw embedded SVG bytes for `path`, if registered.
+pub fn embedded_icon_bytes(path: &str) -> Option<&'static [u8]> {
+    ALL_ICONS
+        .iter()
+        .find(|(icon_path, _)| *icon_path == path)
+        .map(|(_, bytes)| *bytes)
+}
+
 /// Renders a crisp, theme-tinted Fluent UI SVG icon at `size_px`.
 pub fn fluent_icon(path: &'static str, size_px: f32, color: Rgba) -> impl IntoElement {
     svg().path(path).size(px(size_px)).text_color(color)
+}
+
+/// Renders an embedded multi-color SVG (preserving gradients and glows) at `size_px`.
+/// Uses a pre-rasterized 1:1 device-pixel `RenderImage` when available to avoid bilinear aliasing.
+pub fn color_svg_icon(
+    cached: Option<Arc<RenderImage>>,
+    fallback_path: &'static str,
+    size_px: f32,
+) -> impl IntoElement {
+    let el = match cached {
+        Some(image) => img(image),
+        None => img(fallback_path),
+    };
+    el.flex_shrink_0()
+        .size(px(size_px))
+        .object_fit(ObjectFit::Contain)
 }
 
 #[cfg(test)]
@@ -143,7 +187,7 @@ mod tests {
     #[test]
     fn all_embedded_svg_icons_load_valid_xml() {
         let assets = EmbeddedAssets;
-        assert_eq!(ALL_ICONS.len(), 24);
+        assert_eq!(ALL_ICONS.len(), 27);
         for (path, _) in ALL_ICONS {
             let bytes = assets
                 .load(path)
@@ -153,6 +197,6 @@ mod tests {
             assert!(text.contains("<svg"), "missing <svg in {path}");
             assert!(text.contains("</svg>"), "missing </svg> in {path}");
         }
-        assert_eq!(assets.list("icons").expect("list ok").len(), 24);
+        assert_eq!(assets.list("icons").expect("list ok").len(), 27);
     }
 }

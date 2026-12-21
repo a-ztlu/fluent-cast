@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 use anyhow::{bail, Context, Result};
+use serde::{Deserialize, Serialize};
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, ERROR_PIPE_CONNECTED, HANDLE, INVALID_HANDLE_VALUE,
 };
@@ -40,7 +41,7 @@ unsafe impl Send for AudioPipeServer {}
 impl AudioPipeServer {
     pub fn new() -> Result<Self> {
         let seq = PIPE_SEQ.fetch_add(1, Ordering::Relaxed);
-        let path = format!(r"\\.\pipe\replay_cast_audio_{}_{}", std::process::id(), seq);
+        let path = format!(r"\\.\pipe\fluent_cast_audio_{}_{}", std::process::id(), seq);
         let wide: Vec<u16> = OsStr::new(&path)
             .encode_wide()
             .chain(std::iter::once(0))
@@ -104,7 +105,7 @@ pub fn unblock_pipe(path: &str) {
     let _ = File::open(path);
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HardwareEncoder {
     Nvenc,
     Amf,
@@ -290,7 +291,9 @@ impl FfmpegPipeline {
             .context("Failed to create named pipe for audio stream")?;
         let audio_pipe_path = audio_pipe.path().to_string();
 
-        let size_arg = format!("{}x{}", cfg.width, cfg.height);
+        let width = cfg.width.max(2) & !1;
+        let height = cfg.height.max(2) & !1;
+        let size_arg = format!("{width}x{height}");
         let fps_arg = cfg.fps.max(1).to_string();
 
         let mut cmd = Command::new("ffmpeg");
@@ -299,6 +302,12 @@ impl FfmpegPipeline {
                 "-hide_banner",
                 "-loglevel",
                 "warning",
+                "-fflags",
+                "+nobuffer",
+                "-probesize",
+                "32768",
+                "-analyzeduration",
+                "0",
                 "-f",
                 "rawvideo",
                 "-pix_fmt",
@@ -309,6 +318,12 @@ impl FfmpegPipeline {
                 &fps_arg,
                 "-i",
                 "pipe:0",
+                "-fflags",
+                "+nobuffer",
+                "-probesize",
+                "32768",
+                "-analyzeduration",
+                "0",
                 "-f",
                 "s16le",
                 "-ar",
@@ -317,8 +332,6 @@ impl FfmpegPipeline {
                 "2",
                 "-i",
                 &audio_pipe_path,
-                "-vf",
-                "scale=trunc(iw/2)*2:trunc(ih/2)*2",
             ])
             .args(cfg.encoder.codec_args(cfg.fps, cfg.bitrate_mbps))
             .args([
@@ -326,6 +339,8 @@ impl FfmpegPipeline {
                 "aac",
                 "-b:a",
                 "192k",
+                "-flush_packets",
+                "1",
                 "-f",
                 "mpegts",
                 "-mpegts_flags",

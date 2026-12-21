@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <!-- Continuous radial glow + neon ring matching the measured reference profile -->
+    <radialGradient id="record-halo" cx="128" cy="128" r="126" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F52225" stop-opacity="0.30"/>
+      <stop offset="44.5%" stop-color="#F52225" stop-opacity="0.30"/>
+      <stop offset="50%" stop-color="#F52225" stop-opacity="0.31"/>
+      <stop offset="56%" stop-color="#F52527" stop-opacity="0.41"/>
+      <stop offset="59.5%" stop-color="#F84E51" stop-opacity="0.62"/>
+      <stop offset="61.5%" stop-color="#FF9899" stop-opacity="0.92"/>
+      <stop offset="63.8%" stop-color="#FFD2D1" stop-opacity="1"/>
+      <stop offset="65.9%" stop-color="#FFE6E5" stop-opacity="1"/>
+      <stop offset="68%" stop-color="#FFC3C1" stop-opacity="1"/>
+      <stop offset="70%" stop-color="#FF8A8C" stop-opacity="0.88"/>
+      <stop offset="71.8%" stop-color="#F52528" stop-opacity="0.54"/>
+      <stop offset="76.5%" stop-color="#EE2224" stop-opacity="0.33"/>
+      <stop offset="82.5%" stop-color="#EE2224" stop-opacity="0.17"/>
+      <stop offset="90%" stop-color="#EC2224" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#EC2224" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Outer red glow and luminous ring -->
+  <circle cx="128" cy="128" r="126" fill="url(#record-halo)"/>
+
+  <!-- Crisp center record dot -->
+  <circle cx="128" cy="128" r="56" fill="#FF2C30"/>
+</svg>

@@ -1,4 +1,4 @@
-//! Custom 36px Mica/Acrylic Fluent titlebar with optional Settings back button,
+//! Custom 36px native Windows 11 Mica titlebar with optional Settings back button,
 //! draggable header region, and Minimize/Close caption controls (no Maximize).
 //! Titlebar text and icons smoothly dim when the window loses focus.
 
@@ -8,10 +8,10 @@ use gpui::{
 
 use super::icons::{fluent_icon, ICON_CHEVRON_LEFT, ICON_VIDEO, ICON_WIN_CLOSE, ICON_WIN_MIN};
 use super::theme::FluentTheme;
-use super::{lerp_rgba, smoothstep, Page, ReplayApp};
+use super::{lerp_rgba, smoothstep, FluentCastApp, Page};
 
-impl ReplayApp {
-    /// Seamless 36px Mica/Fluent titlebar with Minimize & Close only (no Maximize).
+impl FluentCastApp {
+    /// Seamless 36px Windows 11 Mica titlebar with Minimize & Close only (no Maximize).
     pub(super) fn render_titlebar(
         &self,
         t: FluentTheme,
@@ -82,10 +82,12 @@ impl ReplayApp {
                             })
                             .child(
                                 div()
+                                    .relative()
+                                    .top(px(-1.0))
                                     .text_xs()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(caption_fg)
-                                    .child("ReplayCast"),
+                                    .child("Fluent Cast"),
                             ),
                     ),
             )

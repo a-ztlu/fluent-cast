@@ -1,4 +1,4 @@
-//! Root GPUI view (`ReplayApp`) and shared UI helpers for ReplayCast.
+//! Root GPUI view (`FluentCastApp`) and shared UI helpers for Fluent Cast.
 //! Coordinates view state, global hotkeys, async startup hardware probing,
 //! crash-safe shutdown (`on_window_should_close` / `on_app_quit`), smart
 //! idle-free telemetry polling, scoped `Cancel` action handling, smooth
@@ -14,35 +14,42 @@ mod titlebar;
 
 pub use icons::EmbeddedAssets;
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
+use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    actions, div, ease_out_quint, point, prelude::*, px, Animation, AnimationExt as _, App,
-    Context, FocusHandle, Focusable, KeyDownEvent, PathBuilder, Render, Rgba, SharedString,
-    Subscription, Window,
+    actions, div, ease_out_quint, font, point, prelude::*, px, Animation, AnimationExt as _,
+    AnyWindowHandle, App, Bounds, Context, DevicePixels, FocusHandle, Focusable, Font,
+    FontFallbacks, KeyDownEvent, MouseButton, PathBuilder, Pixels, Render, RenderImage, Rgba,
+    SharedString, Subscription, SvgSize, Window, WindowAppearance,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, IsIconic, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_NOTOPMOST,
     HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW,
 };
 
 use crate::engine::hotkeys::{GlobalHotkeys, HotkeyAction, HotkeyBinding, HotkeySlot};
+use crate::engine::settings::Language;
 use crate::engine::{EngineSnapshot, RecorderEngine};
 use i18n::Strings;
 use theme::FluentTheme;
 
-actions!(replay_cast, [Cancel]);
+actions!(fluent_cast, [Cancel]);
 
 pub(super) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub(super) const REPLAY_STOPS: [u64; 5] = [15, 20, 30, 60, 120];
 
-const WINDOW_WIDTH: f32 = 368.0;
-const INITIAL_WINDOW_HEIGHT: f32 = 446.0;
+const WINDOW_WIDTH: f32 = 372.0;
+const INITIAL_WINDOW_HEIGHT: f32 = 470.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Page {
@@ -59,10 +66,22 @@ pub(super) enum OpenDropdown {
     Language,
 }
 
-pub struct ReplayApp {
+impl OpenDropdown {
+    pub(super) fn index(self) -> usize {
+        match self {
+            OpenDropdown::Fps => 0,
+            OpenDropdown::Bitrate => 1,
+            OpenDropdown::Display => 2,
+            OpenDropdown::Theme => 3,
+            OpenDropdown::Language => 4,
+        }
+    }
+}
+
+pub struct FluentCastApp {
     pub(super) engine: RecorderEngine,
     pub(super) hotkeys: GlobalHotkeys,
-    hwnd_raw: isize,
+    pub(super) hwnd_raw: isize,
     focus_handle: FocusHandle,
     pub(super) listening_hotkey: Option<HotkeySlot>,
     pub(super) page: Page,
@@ -70,8 +89,13 @@ pub struct ReplayApp {
     pub(super) audio_test_expanded: bool,
     pub(super) show_info_panel: bool,
     pub(super) open_dropdown: Option<OpenDropdown>,
+    pub(super) dropdown_window: Option<AnyWindowHandle>,
+    pub(super) dropdown_seq: u64,
+    pub(super) dropdown_anchors: Rc<RefCell<[Option<Bounds<Pixels>>; 5]>>,
+    pub(super) _dropdown_open_task: Option<gpui::Task<()>>,
     pub(super) last_dismissed: Option<(OpenDropdown, Instant)>,
     last_window_height: f32,
+    last_observed_height: f32,
     last_engine_revision: u64,
     // Animation state
     last_frame_at: Instant,
@@ -82,27 +106,30 @@ pub struct ReplayApp {
     pub(super) display_mic_level: f32,
     was_replay_armed: bool,
     pub(super) page_anim_seq: u64,
-    pub(super) dropdown_anim_seq: u64,
     pub(super) recent_anim_seq: u64,
     pub(super) audio_test_anim_seq: u64,
     pub(super) info_anim_seq: u64,
     pub(super) save_bar_anim_seq: u64,
     is_window_active: bool,
     pub(super) window_active_anim: f32,
+    last_dwm_dark: Option<(bool, WindowAppearance)>,
+    last_focus_clip_refresh: Option<Instant>,
+    svg_image_cache: RefCell<HashMap<(&'static str, i32), Arc<RenderImage>>>,
     _activation_sub: Subscription,
     _appearance_sub: Subscription,
+    _bounds_sub: Subscription,
     _quit_sub: Subscription,
     _probe_task: gpui::Task<()>,
     _poll_task: gpui::Task<()>,
 }
 
-impl Focusable for ReplayApp {
+impl Focusable for FluentCastApp {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus_handle.clone()
     }
 }
 
-impl ReplayApp {
+impl FluentCastApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let engine = RecorderEngine::new();
         let initial_snap = engine.snapshot();
@@ -122,16 +149,53 @@ impl ReplayApp {
 
         let activation_sub = cx.observe_window_activation(window, |this, window, cx| {
             let active = window.is_window_active();
-            this.sync_window_activation(active);
-            cx.notify();
+            let changed = this.sync_window_activation(active);
+            if changed && active
+                && this
+                    .last_focus_clip_refresh
+                    .is_none_or(|t| t.elapsed() >= Duration::from_millis(500))
+            {
+                this.last_focus_clip_refresh = Some(Instant::now());
+                this.engine.refresh_recent_clips();
+            }
+            if !active && this.open_dropdown.is_some() {
+                this.close_dropdown(cx);
+            }
+            if changed || !active {
+                cx.notify();
+            }
         });
 
         let appearance_sub = cx.observe_window_appearance(window, |_this, _window, cx| {
             cx.notify();
         });
 
-        // Crash-safe shutdown: await pending MP4 remux threads before app exit.
+        let bounds_sub = cx.observe_window_bounds(window, |this, window, cx| {
+            let current_h = f32::from(window.viewport_size().height);
+            let prev_h = this.last_observed_height;
+            this.last_observed_height = current_h;
+            let mut notify = false;
+            if this.open_dropdown.is_some() {
+                this.close_dropdown(cx);
+                notify = true;
+            }
+            if this.page == Page::Main
+                && !this.recent_clips_expanded
+                && should_auto_expand_recent_clips(this.collapsed_main_height(), prev_h, current_h)
+            {
+                this.recent_clips_expanded = true;
+                this.recent_anim_seq = this.recent_anim_seq.wrapping_add(1);
+                this.last_window_height = current_h;
+                notify = true;
+            }
+            if notify {
+                cx.notify();
+            }
+        });
+
+        // Crash-safe shutdown: close any open popup and await pending MP4 remux threads before app exit.
         let quit_sub = cx.on_app_quit(|this, cx| {
+            this.close_dropdown(cx);
             let handles = this.engine.shutdown();
             let bg = cx.background_executor().clone();
             async move {
@@ -148,18 +212,20 @@ impl ReplayApp {
 
         let close_entity = cx.entity().downgrade();
         window.on_window_should_close(cx, move |_window, cx| {
-            let _ = close_entity.update(cx, |app, _cx| {
+            let _ = close_entity.update(cx, |app, cx| {
+                app.close_dropdown(cx);
                 app.engine.shutdown_and_wait();
             });
             true
         });
 
-        // Probe FFmpeg encoders and monitors off the UI thread for instant first paint,
+        // Probe monitors (and FFmpeg encoder if uncached) off the UI thread for instant first paint,
         // and warm missing preview thumbnails for recent clips in the background.
+        let cached_encoder = engine.cached_encoder();
         let probe_task = cx.spawn(async move |this, cx| {
             let (encoder, monitors) = cx
                 .background_executor()
-                .spawn(async move { RecorderEngine::probe_hardware_blocking() })
+                .spawn(async move { RecorderEngine::probe_hardware_blocking(cached_encoder) })
                 .await;
             let _ = this.update(cx, |app, cx| {
                 app.engine.apply_hardware_probe(encoder, monitors);
@@ -199,6 +265,10 @@ impl ReplayApp {
                     if app.engine.poll_audio_warning() {
                         changed = true;
                     }
+                    if app.engine.poll_session_failure() {
+                        changed = true;
+                        replay_toggled = true;
+                    }
                     let rev = app.engine.revision();
                     if rev != app.last_engine_revision {
                         app.last_engine_revision = rev;
@@ -236,7 +306,7 @@ impl ReplayApp {
             0.0
         };
 
-        Self {
+        let app = Self {
             engine,
             hotkeys,
             hwnd_raw,
@@ -247,8 +317,13 @@ impl ReplayApp {
             audio_test_expanded: true,
             show_info_panel: false,
             open_dropdown: None,
+            dropdown_window: None,
+            dropdown_seq: 0,
+            dropdown_anchors: Rc::new(RefCell::new([None; 5])),
+            _dropdown_open_task: None,
             last_dismissed: None,
             last_window_height: INITIAL_WINDOW_HEIGHT,
+            last_observed_height: INITIAL_WINDOW_HEIGHT,
             last_engine_revision,
             last_frame_at: Instant::now(),
             sys_toggle_anim,
@@ -258,43 +333,123 @@ impl ReplayApp {
             display_mic_level: 0.0,
             was_replay_armed: false,
             page_anim_seq: 0,
-            dropdown_anim_seq: 0,
             recent_anim_seq: 0,
             audio_test_anim_seq: 0,
             info_anim_seq: 0,
             save_bar_anim_seq: 0,
             is_window_active,
             window_active_anim,
+            last_dwm_dark: None,
+            last_focus_clip_refresh: None,
+            svg_image_cache: RefCell::new(HashMap::new()),
             _activation_sub: activation_sub,
             _appearance_sub: appearance_sub,
+            _bounds_sub: bounds_sub,
             _quit_sub: quit_sub,
             _probe_task: probe_task,
             _poll_task: poll_task,
-        }
+        };
+        crate::set_min_window_height(app.min_window_height().ceil() as i32);
+        app
     }
 
-    fn sync_window_activation(&mut self, active: bool) {
+    /// Rasterizes an embedded multi-color SVG at exact 1:1 device-pixel dimensions
+    /// and caches the resulting `RenderImage` so D3D11 never downscales a 512x512 bitmap.
+    pub(super) fn color_svg_image(
+        &self,
+        path: &'static str,
+        size_px: f32,
+        scale_factor: f32,
+        cx: &App,
+    ) -> Option<Arc<RenderImage>> {
+        let device_px = (size_px * scale_factor).round().max(1.0) as i32;
+        let key = (path, device_px);
+        if let Some(cached) = self.svg_image_cache.borrow().get(&key) {
+            return Some(Arc::clone(cached));
+        }
+        let bytes = icons::embedded_icon_bytes(path)?;
+        let renderer = cx.svg_renderer();
+        let parsed = renderer.parse_svg(bytes).ok()?;
+        let image = renderer
+            .render_parsed(
+                &parsed,
+                SvgSize::ExactSize(gpui::size(
+                    DevicePixels(device_px),
+                    DevicePixels(device_px),
+                )),
+            )
+            .ok()?;
+        self.svg_image_cache
+            .borrow_mut()
+            .insert(key, Arc::clone(&image));
+        Some(image)
+    }
+
+    fn sync_window_activation(&mut self, active: bool) -> bool {
         if active == self.is_window_active {
-            return;
+            return false;
         }
         self.is_window_active = active;
         if !active {
-            self.open_dropdown = None;
             self.cancel_listening_hotkey();
+        }
+        true
+    }
+
+    pub(super) fn close_dropdown(&mut self, cx: &mut App) {
+        self.open_dropdown = None;
+        self._dropdown_open_task = None;
+        self.dropdown_seq = self.dropdown_seq.wrapping_add(1);
+        if let Some(handle) = self.dropdown_window.take() {
+            let _ = handle.update(cx, |_, win, _| {
+                win.remove_window();
+            });
+        }
+    }
+
+    pub(super) fn close_dropdown_with_guard(&mut self, cx: &mut App) {
+        if let Some(kind) = self.open_dropdown {
+            self.last_dismissed = Some((kind, Instant::now()));
+        }
+        self.close_dropdown(cx);
+    }
+
+    fn sync_dwm_dark_mode(&mut self, dark: bool, window: &Window) {
+        if self.hwnd_raw == 0 {
+            return;
+        }
+        let key = (dark, window.appearance());
+        if self.last_dwm_dark == Some(key) {
+            return;
+        }
+        self.last_dwm_dark = Some(key);
+        let value: i32 = if dark { 1 } else { 0 };
+        unsafe {
+            DwmSetWindowAttribute(
+                self.hwnd_raw as HWND,
+                DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                (&value as *const i32).cast(),
+                std::mem::size_of::<i32>() as u32,
+            );
         }
     }
 
     pub(super) fn sync_window_size(&mut self, window: &mut Window) {
+        crate::set_min_window_height(self.min_window_height().ceil() as i32);
         let desired_height = self.desired_window_height();
-        if (desired_height - self.last_window_height).abs() > 0.5 {
+        let actual_height = f32::from(window.viewport_size().height);
+        if (desired_height - actual_height).abs() > 0.5
+            || (desired_height - self.last_window_height).abs() > 0.5
+        {
             self.last_window_height = desired_height;
-            let current_w = f32::from(window.viewport_size().width).clamp(WINDOW_WIDTH, 430.0);
+            self.last_observed_height = desired_height;
+            let current_w = f32::from(window.viewport_size().width).clamp(WINDOW_WIDTH, 440.0);
             window.resize(gpui::size(px(current_w), px(desired_height)));
         }
     }
 
     pub(super) fn navigate_to_main(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_dropdown = None;
+        self.close_dropdown(cx);
         self.cancel_listening_hotkey();
         self.page = Page::Main;
         self.page_anim_seq = self.page_anim_seq.wrapping_add(1);
@@ -308,7 +463,8 @@ impl ReplayApp {
             let s = Strings::for_language(self.engine.language());
             self.engine.set_status_message(s.hotkey_cancelled);
             cx.notify();
-        } else if self.open_dropdown.take().is_some() {
+        } else if self.open_dropdown.is_some() {
+            self.close_dropdown(cx);
             cx.notify();
         } else if self.show_info_panel {
             self.show_info_panel = false;
@@ -353,10 +509,10 @@ impl ReplayApp {
             cx.notify();
             return;
         }
-        self.open_dropdown = None;
+        self.close_dropdown(cx);
         self.listening_hotkey = Some(slot);
         self.hotkeys.set_suspended(true);
-        self.focus_handle.focus(window);
+        self.focus_handle.focus(window, cx);
         let s = Strings::for_language(self.engine.language());
         self.engine
             .set_status_message(s.press_hotkey_status(slot));
@@ -419,18 +575,22 @@ impl ReplayApp {
         }
     }
 
-    pub(super) fn toggle_dropdown(&mut self, kind: OpenDropdown) {
-        if let Some((dismissed, at)) = self.last_dismissed {
-            if dismissed == kind && at.elapsed() < Duration::from_millis(200) {
-                self.last_dismissed = None;
-                return;
-            }
+    fn collapsed_main_height(&self) -> f32 {
+        // Base: titlebar (36) + paddings (24) + mode tiles (158) + gap (12) + collapsed recent card (52) + footer (42)
+        let mut h = 324.0;
+        if self.engine.is_replay_armed() {
+            h += 48.0;
         }
-        if self.open_dropdown == Some(kind) {
-            self.open_dropdown = None;
-        } else {
-            self.open_dropdown = Some(kind);
-            self.dropdown_anim_seq = self.dropdown_anim_seq.wrapping_add(1);
+        if self.show_info_panel {
+            h += 106.0;
+        }
+        h
+    }
+
+    fn min_window_height(&self) -> f32 {
+        match self.page {
+            Page::Settings => 420.0,
+            Page::Main => self.desired_window_height().min(768.0),
         }
     }
 
@@ -438,18 +598,12 @@ impl ReplayApp {
         match self.page {
             Page::Settings => 560.0,
             Page::Main => {
-                // Base: titlebar (36) + paddings (28) + mode tiles (156) + gaps (24) + header (28) + footer (44)
-                let mut h = 316.0;
-                if self.recent_clips_expanded {
-                    h += 130.0;
-                }
-                if self.engine.is_replay_armed() {
-                    h += 48.0;
-                }
-                if self.show_info_panel {
-                    h += 106.0;
-                }
-                h
+                self.collapsed_main_height()
+                    + if self.recent_clips_expanded {
+                        146.0
+                    } else {
+                        0.0
+                    }
             }
         }
     }
@@ -543,24 +697,29 @@ impl ReplayApp {
     }
 }
 
-impl Render for ReplayApp {
+impl Render for FluentCastApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !window.is_window_active() && self.open_dropdown.is_some() {
+            self.close_dropdown(cx);
+        }
         self.sync_window_activation(window.is_window_active());
         let snap = self.engine.snapshot();
         self.last_engine_revision = self.engine.revision();
+        crate::set_min_window_height(self.min_window_height().ceil() as i32);
         self.step_animations(&snap, window);
         let t = FluentTheme::resolve(snap.theme_mode, window.appearance());
-        let active_k = smoothstep(self.window_active_anim);
-        let root_bg = lerp_rgba(t.mica_base_inactive, t.mica_base, active_k);
+        self.sync_dwm_dark_mode(t.is_dark, window);
 
         let viewport_height = f32::from(window.viewport_size().height);
         let body = match self.page {
-            Page::Main => self.render_main_page(&snap, viewport_height, t, cx),
+            Page::Main => {
+                self.render_main_page(&snap, viewport_height, window.scale_factor(), t, cx)
+            }
             Page::Settings => self.render_settings_page(&snap, t, cx),
         };
 
         let body_container = div()
-            .key_context("ReplayCast")
+            .key_context("FluentCast")
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::handle_cancel))
             .on_key_down(cx.listener(Self::handle_key_down))
@@ -586,9 +745,18 @@ impl Render for ReplayApp {
             .size_full()
             .flex()
             .flex_col()
-            .bg(root_bg)
-            .font_family("Segoe UI Variable")
+            .bg(gpui::rgba(0x00000000))
+            .font(ui_font(snap.language))
             .text_color(t.text_primary)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.open_dropdown.is_some() {
+                        this.close_dropdown_with_guard(cx);
+                        cx.notify();
+                    }
+                }),
+            )
             .child(self.render_titlebar(t, cx))
             // Keep focus tracking and keyboard handlers off the outer root so
             // Windows titlebar drag, Minimize, and Close hit-testing stay intact.
@@ -596,7 +764,7 @@ impl Render for ReplayApp {
     }
 }
 
-impl Drop for ReplayApp {
+impl Drop for FluentCastApp {
     fn drop(&mut self) {
         self.engine.shutdown_and_wait();
     }
@@ -708,12 +876,20 @@ pub(super) fn paint_ring(points: &[(f32, f32)], stroke_px: f32, color: Rgba, win
     }
 }
 
+pub(super) fn should_auto_expand_recent_clips(
+    collapsed_height: f32,
+    prev_height: f32,
+    current_height: f32,
+) -> bool {
+    current_height > prev_height + 0.5 && current_height >= collapsed_height + 146.0
+}
+
 pub(super) fn visible_recent_clip_slots(
     viewport_height: f32,
     replay_armed: bool,
     show_info_panel: bool,
 ) -> usize {
-    let mut overhead = 316.0;
+    let mut overhead = 324.0;
     if replay_armed {
         overhead += 48.0;
     }
@@ -721,8 +897,8 @@ pub(super) fn visible_recent_clip_slots(
         overhead += 106.0;
     }
     let available = (viewport_height - overhead).max(0.0);
-    let extra_rows = if available >= 118.0 {
-        ((available - 118.0) / 128.0).floor() as usize
+    let extra_rows = if available >= 144.0 {
+        ((available - 144.0) / 144.0).floor() as usize
     } else {
         0
     };
@@ -775,6 +951,18 @@ fn smooth_lerp(current: f32, target: f32, factor: f32) -> (f32, bool) {
 pub(super) fn smoothstep(x: f32) -> f32 {
     let t = x.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+/// Selects hand-hinted native Windows UI fonts with explicit CJK fallback
+/// so Latin and Simplified Chinese glyphs stay crisp under grayscale AA.
+pub(super) fn ui_font(lang: Language) -> Font {
+    let (primary, fallback) = match lang {
+        Language::SimplifiedChinese => ("Microsoft YaHei UI", "Segoe UI"),
+        Language::English => ("Segoe UI", "Microsoft YaHei UI"),
+    };
+    let mut f = font(primary);
+    f.fallbacks = Some(FontFallbacks::from_fonts(vec![fallback.to_string()]));
+    f
 }
 
 pub(super) fn lerp_rgba(a: Rgba, b: Rgba, t: f32) -> Rgba {
@@ -846,14 +1034,50 @@ mod tests {
 
     #[test]
     fn visible_recent_clip_slots_scales_with_height() {
-        assert_eq!(visible_recent_clip_slots(360.0, false, false), 2);
-        assert_eq!(visible_recent_clip_slots(446.0, false, false), 2);
-        assert_eq!(visible_recent_clip_slots(574.0, false, false), 4);
-        assert_eq!(visible_recent_clip_slots(702.0, false, false), 6);
-        assert_eq!(visible_recent_clip_slots(720.0, false, false), 6);
+        assert_eq!(visible_recent_clip_slots(420.0, false, false), 2);
+        assert_eq!(visible_recent_clip_slots(470.0, false, false), 2);
+        assert_eq!(visible_recent_clip_slots(612.0, false, false), 4);
+        assert_eq!(visible_recent_clip_slots(756.0, false, false), 6);
+        assert_eq!(visible_recent_clip_slots(768.0, false, false), 6);
         assert_eq!(visible_recent_clip_slots(900.0, false, false), 6);
-        assert_eq!(visible_recent_clip_slots(720.0, true, false), 4);
-        assert_eq!(visible_recent_clip_slots(720.0, false, true), 4);
-        assert_eq!(visible_recent_clip_slots(600.0, false, true), 2);
+        assert_eq!(visible_recent_clip_slots(768.0, true, false), 4);
+        assert_eq!(visible_recent_clip_slots(768.0, false, true), 4);
+        assert_eq!(visible_recent_clip_slots(660.0, false, true), 2);
+    }
+
+    #[test]
+    fn auto_expand_recent_clips_only_triggers_on_upward_stretch() {
+        // Stretching vertically to fit 1 full row + status bar expands Recent Clips.
+        assert!(should_auto_expand_recent_clips(324.0, 324.0, 470.0));
+        assert!(should_auto_expand_recent_clips(324.0, 420.0, 480.0));
+
+        // Growth below the 146px threshold does not expand (avoids clipping).
+        assert!(!should_auto_expand_recent_clips(324.0, 324.0, 450.0));
+        assert!(!should_auto_expand_recent_clips(324.0, 469.0, 469.2));
+
+        // Shrinking from a tall window (e.g., during programmatic collapse) does not expand.
+        assert!(!should_auto_expand_recent_clips(324.0, 540.0, 480.0));
+
+        // Programmatic growth when replay armed / info panel opens shifts collapsed_height in lockstep.
+        assert!(!should_auto_expand_recent_clips(372.0, 324.0, 372.0));
+        assert!(!should_auto_expand_recent_clips(430.0, 324.0, 430.0));
+        assert!(should_auto_expand_recent_clips(372.0, 372.0, 518.0));
+    }
+
+    #[test]
+    fn ui_font_selects_hinted_family_and_cjk_fallback() {
+        let en = ui_font(Language::English);
+        assert_eq!(en.family.as_ref(), "Segoe UI");
+        assert_eq!(
+            en.fallbacks.as_ref().map(|f| f.fallback_list()),
+            Some(&["Microsoft YaHei UI".to_string()][..])
+        );
+
+        let zh = ui_font(Language::SimplifiedChinese);
+        assert_eq!(zh.family.as_ref(), "Microsoft YaHei UI");
+        assert_eq!(
+            zh.fallbacks.as_ref().map(|f| f.fallback_list()),
+            Some(&["Segoe UI".to_string()][..])
+        );
     }
 }

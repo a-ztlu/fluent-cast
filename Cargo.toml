@@ -1,11 +1,12 @@
 [package]
-name = "replay-cast"
+name = "fluent-cast"
 version = "0.1.0"
 edition = "2021"
 description = "Windows gameplay recorder and instant replay prototype in Rust + GPUI"
 
 [dependencies]
-gpui = "0.2.2"
+gpui = "0.3.0"
+gpui_platform = "0.3.0"
 windows-capture = "2.0.1"
 cpal = "0.15"
 windows-sys = { version = "0.59", features = [
@@ -27,9 +28,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 raw-window-handle = "0.6"
 
-# Optimized local build when Windows SDK fxc.exe is not installed.
-# (GPUI precompiles HLSL shaders with fxc.exe when debug-assertions = false.)
-[profile.release-nofxc]
-inherits = "release"
-debug-assertions = true
+# Strip debug symbols from release binaries.
+# When Windows SDK fxc.exe is absent, compile D3D11 shaders once with
+# scripts/compile-d3d11-shaders.ps1 and point GPUI_SHADERS_DIR at .shaders/d3d11.
+[profile.release]
 strip = true
