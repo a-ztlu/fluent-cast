@@ -46,7 +46,7 @@ use theme::FluentTheme;
 
 actions!(fluent_cast, [Cancel]);
 
-pub(super) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub(super) const REPLAY_STOPS: [u64; 5] = [15, 20, 30, 60, 120];
 
 const WINDOW_WIDTH: f32 = 372.0;
@@ -88,7 +88,6 @@ pub struct FluentCastApp {
     pub(super) page: Page,
     pub(super) recent_clips_expanded: bool,
     pub(super) audio_test_expanded: bool,
-    pub(super) show_info_panel: bool,
     pub(super) open_dropdown: Option<OpenDropdown>,
     pub(super) dropdown_window: Option<AnyWindowHandle>,
     pub(super) dropdown_seq: u64,
@@ -117,7 +116,6 @@ pub struct FluentCastApp {
     pub(super) page_anim_seq: u64,
     pub(super) recent_anim_seq: u64,
     pub(super) audio_test_anim_seq: u64,
-    pub(super) info_anim_seq: u64,
     pub(super) save_bar_anim_seq: u64,
     is_window_active: bool,
     pub(super) window_active_anim: f32,
@@ -341,7 +339,6 @@ impl FluentCastApp {
             page: Page::Main,
             recent_clips_expanded: true,
             audio_test_expanded: true,
-            show_info_panel: false,
             open_dropdown: None,
             dropdown_window: None,
             dropdown_seq: 0,
@@ -369,7 +366,6 @@ impl FluentCastApp {
             page_anim_seq: 0,
             recent_anim_seq: 0,
             audio_test_anim_seq: 0,
-            info_anim_seq: 0,
             save_bar_anim_seq: 0,
             is_window_active,
             window_active_anim,
@@ -502,10 +498,6 @@ impl FluentCastApp {
         } else if self.open_dropdown.is_some() {
             self.close_dropdown(cx);
             cx.notify();
-        } else if self.show_info_panel {
-            self.show_info_panel = false;
-            self.sync_window_size(window);
-            cx.notify();
         } else if self.page == Page::Settings {
             self.navigate_to_main(window, cx);
         }
@@ -622,9 +614,6 @@ impl FluentCastApp {
         let mut h = 324.0;
         if self.engine.is_replay_armed() {
             h += 48.0;
-        }
-        if self.show_info_panel {
-            h += 106.0;
         }
         h
     }
@@ -961,17 +950,10 @@ pub(super) fn should_auto_expand_recent_clips(
     current_height > prev_height + 0.5 && current_height >= collapsed_height + 146.0
 }
 
-pub(super) fn visible_recent_clip_slots(
-    viewport_height: f32,
-    replay_armed: bool,
-    show_info_panel: bool,
-) -> usize {
+pub(super) fn visible_recent_clip_slots(viewport_height: f32, replay_armed: bool) -> usize {
     let mut overhead = 324.0;
     if replay_armed {
         overhead += 48.0;
-    }
-    if show_info_panel {
-        overhead += 106.0;
     }
     let available = (viewport_height - overhead).max(0.0);
     let extra_rows = if available >= 144.0 {
@@ -1129,15 +1111,13 @@ mod tests {
 
     #[test]
     fn visible_recent_clip_slots_scales_with_height() {
-        assert_eq!(visible_recent_clip_slots(420.0, false, false), 2);
-        assert_eq!(visible_recent_clip_slots(470.0, false, false), 2);
-        assert_eq!(visible_recent_clip_slots(612.0, false, false), 4);
-        assert_eq!(visible_recent_clip_slots(756.0, false, false), 6);
-        assert_eq!(visible_recent_clip_slots(768.0, false, false), 6);
-        assert_eq!(visible_recent_clip_slots(900.0, false, false), 6);
-        assert_eq!(visible_recent_clip_slots(768.0, true, false), 4);
-        assert_eq!(visible_recent_clip_slots(768.0, false, true), 4);
-        assert_eq!(visible_recent_clip_slots(660.0, false, true), 2);
+        assert_eq!(visible_recent_clip_slots(420.0, false), 2);
+        assert_eq!(visible_recent_clip_slots(470.0, false), 2);
+        assert_eq!(visible_recent_clip_slots(612.0, false), 4);
+        assert_eq!(visible_recent_clip_slots(756.0, false), 6);
+        assert_eq!(visible_recent_clip_slots(768.0, false), 6);
+        assert_eq!(visible_recent_clip_slots(900.0, false), 6);
+        assert_eq!(visible_recent_clip_slots(768.0, true), 4);
     }
 
     #[test]

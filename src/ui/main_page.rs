@@ -2,11 +2,8 @@
 //! Renders the Record and Instant Replay hero tiles (with full-color glowing
 //! SVG icons and top-left clockwise blue progress strip), contextual Save
 //! Replay bar, framed collapsible Recent Clips card (direct `.mp4` playback
-//! and Explorer reveal), optional About/Info panel, and full-width status
-//! footer with quick audio toggles.
+//! and Explorer reveal), and full-width status footer with quick audio toggles.
 
-use std::os::windows::process::CommandExt;
-use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -20,14 +17,13 @@ use crate::engine::{format_bytes, format_duration, ClipKind, EngineSnapshot, Sta
 use super::i18n::Strings;
 use super::icons::{
     color_svg_icon, fluent_icon, ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_CHEVRON_UP,
-    ICON_FOLDER, ICON_INFO, ICON_MIC, ICON_RECORD_GLOW, ICON_RECORD_STOP, ICON_REPLAY_GLOW,
-    ICON_SAVE, ICON_SETTINGS, ICON_SPEAKER, ICON_VIDEO_CLIP,
+    ICON_FOLDER, ICON_MIC, ICON_RECORD_GLOW, ICON_RECORD_STOP, ICON_REPLAY_GLOW, ICON_SAVE,
+    ICON_SETTINGS, ICON_SPEAKER, ICON_VIDEO_CLIP,
 };
 use super::theme::FluentTheme;
 use super::{
     open_file_default_app, open_folder_in_explorer, paint_ring, reveal_in_explorer,
     rounded_rect_progress_points, smoothstep, visible_recent_clip_slots, FluentCastApp, Page,
-    CREATE_NO_WINDOW,
 };
 
 fn render_idle_tile_subtitle(
@@ -669,11 +665,8 @@ impl FluentCastApp {
                                                 }
                                             })
                                         } else {
-                                            let max_visible = visible_recent_clip_slots(
-                                                viewport_height,
-                                                armed,
-                                                self.show_info_panel,
-                                            );
+                                            let max_visible =
+                                                visible_recent_clip_slots(viewport_height, armed);
                                             let visible_clips: Vec<_> =
                                                 snap.recent_clips.iter().take(max_visible).collect();
                                             let mut rows = Vec::new();
@@ -941,101 +934,7 @@ impl FluentCastApp {
                                         }
                                     })
                             }),
-                    )
-                    // Optional Info panel directly above the footer divider
-                    .when(self.show_info_panel, |el| {
-                        let open_dir = Arc::clone(&snap.output_dir);
-                        el.child(
-                            div()
-                                .p_3()
-                                .rounded_md()
-                                .bg(t.card_bg)
-                                .border_1()
-                                .border_color(t.card_border)
-                                .flex()
-                                .flex_col()
-                                .gap_1p5()
-                                .text_xs()
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_row()
-                                        .items_center()
-                                        .justify_between()
-                                        .child(
-                                            div()
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(t.text_primary)
-                                                .child(s.about_title),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_color(t.accent)
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .child(s.encoder_label(snap.detected_encoder)),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .text_color(t.text_secondary)
-                                        .child(s.info_hotkeys_summary(
-                                            &snap.hotkeys.open_app.display_label(),
-                                            &snap.hotkeys.toggle_replay.display_label(),
-                                            &snap.hotkeys.toggle_recording.display_label(),
-                                            &snap.hotkeys.save_replay.display_label(),
-                                        )),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_row()
-                                        .items_center()
-                                        .justify_between()
-                                        .pt_1()
-                                        .border_t_1()
-                                        .border_color(t.divider)
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .text_color(t.text_tertiary)
-                                                .truncate()
-                                                .child(
-                                                    snap.output_dir.to_string_lossy().to_string(),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .id("info-open-folder")
-                                                .cursor_pointer()
-                                                .px_2()
-                                                .py_0p5()
-                                                .rounded_sm()
-                                                .bg(t.control_bg)
-                                                .border_1()
-                                                .border_color(t.control_border)
-                                                .hover(|s| s.bg(t.control_bg_hover))
-                                                .text_color(t.text_primary)
-                                                .child(s.open)
-                                                .on_click(move |_, _, _| {
-                                                    let _ = Command::new("explorer.exe")
-                                                        .creation_flags(CREATE_NO_WINDOW)
-                                                        .arg(&*open_dir)
-                                                        .spawn();
-                                                }),
-                                        ),
-                                )
-                                .with_animation(
-                                    SharedString::from(format!(
-                                        "info-open-{}",
-                                        self.info_anim_seq
-                                    )),
-                                    Animation::new(Duration::from_millis(280))
-                                        .with_easing(ease_out_quint()),
-                                    |el, d| el.opacity(d).mt(px((1.0 - d) * -8.0)),
-                                ),
-                        )
-                    }),
+                    ),
             )
             // Full-width bottom status footer
             .child(
@@ -1109,39 +1008,6 @@ impl FluentCastApp {
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.page = Page::Settings;
                                         this.page_anim_seq = this.page_anim_seq.wrapping_add(1);
-                                        this.sync_window_size(window);
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .id("btn-toggle-info")
-                                    .cursor_pointer()
-                                    .size(px(28.0))
-                                    .rounded_md()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .bg(if self.show_info_panel {
-                                        t.subtle_selected
-                                    } else {
-                                        gpui::rgba(0x00000000)
-                                    })
-                                    .hover(|s| s.bg(t.subtle_hover))
-                                    .child(fluent_icon(
-                                        ICON_INFO,
-                                        15.0,
-                                        if self.show_info_panel {
-                                            t.accent
-                                        } else {
-                                            t.text_primary
-                                        },
-                                    ))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.show_info_panel = !this.show_info_panel;
-                                        if this.show_info_panel {
-                                            this.info_anim_seq = this.info_anim_seq.wrapping_add(1);
-                                        }
                                         this.sync_window_size(window);
                                         cx.notify();
                                     })),

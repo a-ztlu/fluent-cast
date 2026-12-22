@@ -74,8 +74,8 @@ src/
     ├── banner.rs           # Top-left non-activating overlay banner for background saves
     ├── components.rs       # Reusable RenderOnce Fluent 2 / WinUI 3 components
     ├── titlebar.rs         # Custom 36px Mica titlebar and caption buttons
-    ├── main_page.rs        # Main page tiles, progress ring, Recent Clips, Info panel
-    ├── settings_page.rs    # Settings page, dropdowns, Replay Length, Hotkeys
+    ├── main_page.rs        # Main page tiles, progress ring, Recent Clips, status footer
+    ├── settings_page.rs    # Settings page, dropdowns, Replay Length, Hotkeys, About
     ├── i18n.rs             # English and Simplified Chinese (简体中文) string tables
     ├── theme.rs            # System / Dark / Light Fluent 2 color tokens
     └── icons.rs            # Embedded Fluent UI System Icon SVG asset registry

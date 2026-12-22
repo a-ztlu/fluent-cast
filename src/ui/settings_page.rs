@@ -32,8 +32,8 @@ use super::components::{AudioMeterRow, ComboButton, SectionHeading, SettingsCard
 use super::i18n::Strings;
 use super::icons::{
     fluent_icon, ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, ICON_DARK_THEME, ICON_DESKTOP,
-    ICON_DEVELOPER_BOARD, ICON_FOLDER, ICON_GLOBE, ICON_KEYBOARD, ICON_MIC, ICON_OPTIONS,
-    ICON_SAVE, ICON_SPEAKER, ICON_TOP_SPEED,
+    ICON_DEVELOPER_BOARD, ICON_FOLDER, ICON_GLOBE, ICON_INFO, ICON_KEYBOARD, ICON_MIC,
+    ICON_OPTIONS, ICON_SAVE, ICON_SPEAKER, ICON_TOP_SPEED,
 };
 use super::theme::FluentTheme;
 use super::{open_folder_in_explorer, ui_font, FluentCastApp, OpenDropdown, REPLAY_STOPS};
@@ -420,6 +420,7 @@ impl FluentCastApp {
             .map(|m| format!("{} ({}×{})", m.name, m.width, m.height))
             .unwrap_or_else(|| s.primary_display.into());
         let output_dir_open = Arc::clone(&snap.output_dir);
+        let about_open_dir = Arc::clone(&snap.output_dir);
         let output_dir_display = snap.output_dir.to_string_lossy().to_string();
         let folder_prompt = s.select_output_folder_prompt;
 
@@ -1051,6 +1052,104 @@ impl FluentCastApp {
                                 })),
                         )
                     })),
+            )
+            // Section 5: About Fluent Cast
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(SectionHeading::new(s.about_title, t))
+                    .child(
+                        div()
+                            .p_3()
+                            .rounded_md()
+                            .bg(t.card_bg)
+                            .border_1()
+                            .border_color(t.card_border)
+                            .flex()
+                            .flex_col()
+                            .gap_1p5()
+                            .text_xs()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap_2()
+                                            .child(fluent_icon(ICON_INFO, 16.0, t.accent))
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(t.text_primary)
+                                                    .child(format!(
+                                                        "Fluent Cast v{}",
+                                                        env!("CARGO_PKG_VERSION")
+                                                    )),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_color(t.accent)
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .child(s.encoder_label(snap.detected_encoder)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .text_color(t.text_secondary)
+                                    .child(s.info_hotkeys_summary(
+                                        &snap.hotkeys.open_app.display_label(),
+                                        &snap.hotkeys.toggle_replay.display_label(),
+                                        &snap.hotkeys.toggle_recording.display_label(),
+                                        &snap.hotkeys.save_replay.display_label(),
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .pt_1p5()
+                                    .border_t_1()
+                                    .border_color(t.divider)
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_color(t.text_tertiary)
+                                            .truncate()
+                                            .child(snap.output_dir.to_string_lossy().to_string()),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("about-open-folder")
+                                            .cursor_pointer()
+                                            .px_2()
+                                            .py_0p5()
+                                            .rounded_sm()
+                                            .bg(t.control_bg)
+                                            .border_1()
+                                            .border_color(t.control_border)
+                                            .hover(|s| s.bg(t.control_bg_hover))
+                                            .text_color(t.text_primary)
+                                            .child(s.open)
+                                            .on_click(move |_, _, _| {
+                                                open_folder_in_explorer(&about_open_dir);
+                                            }),
+                                    ),
+                            ),
+                    ),
             )
             .into_any_element()
     }
