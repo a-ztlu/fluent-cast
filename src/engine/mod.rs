@@ -63,6 +63,62 @@ pub struct ClipSavedEvent {
     pub hmonitor: Option<isize>,
 }
 
+/// Typed domain status events emitted by the engine and formatted by `ui::i18n`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StatusEvent {
+    Ready,
+    ReadyWithEncoder(HardwareEncoder),
+    RecordingStarted,
+    RecordingStoppedNoData,
+    RecordingFinalizing,
+    RecordingStartFailed(String),
+    RecordingFinalizeFailed(String),
+    ReplayArmed { duration_secs: u64 },
+    ReplayDisabled,
+    ReplayEnableFailed(String),
+    ReplayDisabledHint { toggle_hotkey: HotkeyBinding },
+    ReplayBufferFilling,
+    ReplaySaving,
+    ReplaySaveFailed(String),
+    ClipSaved {
+        filename: String,
+        size_bytes: u64,
+        elapsed_ms: u128,
+    },
+    LanguageChanged(Language),
+    SaveBannerChanged(bool),
+    AudioSourceChanged(AudioSource),
+    ReplayDurationChanged(u64),
+    FpsChanged { fps: u32, deferred: bool },
+    BitrateChanged { mbps: u32, deferred: bool },
+    MonitorChanged {
+        name: String,
+        width: u32,
+        height: u32,
+        deferred: bool,
+    },
+    ThemeChanged(ThemeMode),
+    OutputDirChanged(PathBuf),
+    OutputDirPrepareFailed(String),
+    HotkeyConflict {
+        binding: HotkeyBinding,
+        conflict_slot: HotkeySlot,
+    },
+    HotkeyChanged {
+        slot: HotkeySlot,
+        binding: HotkeyBinding,
+    },
+    HotkeysReset,
+    HotkeyPressPrompt(HotkeySlot),
+    HotkeyCancelled,
+    HotkeyNeedModifier,
+    ClipMissingRefreshed,
+    CaptureSessionStartFailed(String),
+    EncoderError(String),
+    SettingsSaveFailed(String),
+    RawWarning(String),
+}
+
 struct ActiveFileSink {
     writer: BufWriter<File>,
     ts_path: PathBuf,
@@ -150,9 +206,9 @@ pub struct EngineSnapshot {
     pub language: Language,
     pub show_save_banner: bool,
     pub hotkeys: HotkeyConfig,
-    pub encoder_label: &'static str,
+    pub detected_encoder: Option<HardwareEncoder>,
     pub recent_clips: Arc<[SavedClip]>,
-    pub status_message: Arc<str>,
+    pub status: StatusEvent,
 }
 
 fn thumbnail_cache_dir() -> PathBuf {
@@ -308,15 +364,15 @@ struct SharedEngineData {
     recent_clips: Mutex<Arc<[SavedClip]>>,
     saved_events: Mutex<Vec<ClipSavedEvent>>,
     clip_scan_in_flight: AtomicBool,
-    status_message: Mutex<Arc<str>>,
+    status: Mutex<StatusEvent>,
     cached_headers: Mutex<Option<Vec<u8>>>,
     revision: AtomicU64,
 }
 
 impl SharedEngineData {
-    fn set_status(&self, msg: impl Into<String>) {
-        if let Ok(mut guard) = self.status_message.lock() {
-            *guard = Arc::from(msg.into());
+    fn set_status(&self, status: StatusEvent) {
+        if let Ok(mut guard) = self.status.lock() {
+            *guard = status;
         }
         self.revision.fetch_add(1, Ordering::Release);
     }
@@ -389,12 +445,6 @@ impl RecorderEngine {
         let audio = AudioCaptureService::start(audio_source);
         let initial_replay_secs = saved.replay_duration_secs;
 
-        let initial_status: Arc<str> = if saved.language == Language::SimplifiedChinese {
-            Arc::from("就绪")
-        } else {
-            Arc::from("Ready")
-        };
-
         let shared = Arc::new(SharedEngineData {
             ring_buffer: Mutex::new(ReplayRingBuffer::new(Duration::from_secs(
                 initial_replay_secs,
@@ -405,7 +455,7 @@ impl RecorderEngine {
             recent_clips: Mutex::new(initial_clips),
             saved_events: Mutex::new(Vec::new()),
             clip_scan_in_flight: AtomicBool::new(false),
-            status_message: Mutex::new(initial_status),
+            status: Mutex::new(StatusEvent::Ready),
             cached_headers: Mutex::new(None),
             revision: AtomicU64::new(0),
         });
@@ -475,17 +525,12 @@ impl RecorderEngine {
 
         let update_ready = self
             .shared
-            .status_message
+            .status
             .lock()
             .ok()
-            .is_some_and(|s| s.starts_with("Ready") || s.starts_with("就绪"));
+            .is_some_and(|s| matches!(*s, StatusEvent::Ready | StatusEvent::ReadyWithEncoder(_)));
         if update_ready {
-            let msg = if self.language == Language::SimplifiedChinese {
-                format!("就绪 • 编码器：{}", encoder.display_label())
-            } else {
-                format!("Ready • Detected encoder: {}", encoder.display_label())
-            };
-            self.shared.set_status(msg);
+            self.shared.set_status(StatusEvent::ReadyWithEncoder(encoder));
         } else {
             self.shared.revision.fetch_add(1, Ordering::Release);
         }
@@ -497,7 +542,7 @@ impl RecorderEngine {
 
     pub fn poll_audio_warning(&self) -> bool {
         if let Some(warning) = self.audio.take_warning() {
-            self.shared.set_status(warning);
+            self.shared.set_status(StatusEvent::RawWarning(warning));
             true
         } else {
             false
@@ -558,19 +603,13 @@ impl RecorderEngine {
             .map(|g| Arc::clone(&g))
             .unwrap_or_else(|| Arc::from([]));
 
-        let status_message = self
+        let status = self
             .shared
-            .status_message
+            .status
             .lock()
             .ok()
-            .map(|g| Arc::clone(&g))
-            .unwrap_or_else(|| Arc::from(""));
-
-        let encoder_label = match self.detected_encoder {
-            Some(enc) => enc.display_label(),
-            None if self.language == Language::SimplifiedChinese => "检测中...",
-            None => "Detecting...",
-        };
+            .map(|g| g.clone())
+            .unwrap_or(StatusEvent::Ready);
 
         EngineSnapshot {
             is_recording: self.is_recording,
@@ -590,23 +629,18 @@ impl RecorderEngine {
             language: self.language,
             show_save_banner: self.show_save_banner,
             hotkeys: self.hotkeys.clone(),
-            encoder_label,
+            detected_encoder: self.detected_encoder,
             recent_clips,
-            status_message,
+            status,
         }
     }
 
     pub fn toggle_recording(&mut self) {
-        let zh = self.language == Language::SimplifiedChinese;
         if self.is_recording {
             self.stop_recording();
         } else if let Err(err) = self.start_recording() {
-            let msg = if zh {
-                format!("无法开始录制：{err}")
-            } else {
-                format!("Failed to start recording: {err}")
-            };
-            self.shared.set_status(msg);
+            self.shared
+                .set_status(StatusEvent::RecordingStartFailed(err.to_string()));
         }
     }
 
@@ -658,12 +692,7 @@ impl RecorderEngine {
         }
 
         self.is_recording = true;
-        let msg = if self.language == Language::SimplifiedChinese {
-            "正在录制（MPEG-TS 防崩溃，停止时自动封装为 MP4）"
-        } else {
-            "Recording started (crash-safe MPEG-TS → MP4 on stop)"
-        };
-        self.shared.set_status(msg);
+        self.shared.set_status(StatusEvent::RecordingStarted);
         Ok(())
     }
 
@@ -679,7 +708,6 @@ impl RecorderEngine {
             return;
         }
         self.is_recording = false;
-        let zh = self.language == Language::SimplifiedChinese;
         let captured_hmonitor = self
             .active_capture_hmonitor
             .or_else(|| self.selected_monitor_hmonitor());
@@ -694,12 +722,7 @@ impl RecorderEngine {
 
             if sink.bytes_written == 0 {
                 let _ = std::fs::remove_file(&sink.ts_path);
-                let msg = if zh {
-                    "录制已停止（未捕获到数据）"
-                } else {
-                    "Recording stopped (no data captured)"
-                };
-                self.shared.set_status(msg);
+                self.shared.set_status(StatusEvent::RecordingStoppedNoData);
                 return;
             }
 
@@ -707,11 +730,7 @@ impl RecorderEngine {
             let output_dir = self.output_dir.clone();
             let ts_path = sink.ts_path;
             let mp4_path = sink.mp4_path;
-            shared.set_status(if zh {
-                "正在封装录制文件为 MP4..."
-            } else {
-                "Finalizing recording to MP4..."
-            });
+            shared.set_status(StatusEvent::RecordingFinalizing);
 
             self.pending_remux.retain(|h| !h.is_finished());
             if let Ok(handle) = thread::Builder::new()
@@ -737,26 +756,16 @@ impl RecorderEngine {
                                 size_bytes,
                                 hmonitor: captured_hmonitor,
                             });
-                            let msg = if zh {
-                                format!(
-                                    "已保存 {filename}（{}，用时 {elapsed_ms} ms）",
-                                    format_bytes(size_bytes)
-                                )
-                            } else {
-                                format!(
-                                    "Saved {filename} ({}) in {elapsed_ms} ms",
-                                    format_bytes(size_bytes)
-                                )
-                            };
-                            shared.set_status(msg);
+                            shared.set_status(StatusEvent::ClipSaved {
+                                filename,
+                                size_bytes,
+                                elapsed_ms,
+                            });
                         }
                         Err(err) => {
-                            let msg = if zh {
-                                format!("封装录制文件失败：{err}")
-                            } else {
-                                format!("Failed to finalize recording: {err}")
-                            };
-                            shared.set_status(msg);
+                            shared.set_status(StatusEvent::RecordingFinalizeFailed(
+                                err.to_string(),
+                            ));
                         }
                     }
                 })
@@ -767,16 +776,11 @@ impl RecorderEngine {
     }
 
     pub fn toggle_replay(&mut self) {
-        let zh = self.language == Language::SimplifiedChinese;
         if self.is_replay_armed {
             self.disarm_replay();
         } else if let Err(err) = self.arm_replay() {
-            let msg = if zh {
-                format!("无法开启即时回放：{err}")
-            } else {
-                format!("Failed to enable Instant Replay: {err}")
-            };
-            self.shared.set_status(msg);
+            self.shared
+                .set_status(StatusEvent::ReplayEnableFailed(err.to_string()));
         }
     }
 
@@ -797,15 +801,9 @@ impl RecorderEngine {
         }
 
         self.is_replay_armed = true;
-        let msg = if self.language == Language::SimplifiedChinese {
-            format!("即时回放已开启 • 内存缓存最近 {} 秒", self.replay_duration_secs)
-        } else {
-            format!(
-                "Instant Replay armed • Buffering last {}s in RAM",
-                self.replay_duration_secs
-            )
-        };
-        self.shared.set_status(msg);
+        self.shared.set_status(StatusEvent::ReplayArmed {
+            duration_secs: self.replay_duration_secs,
+        });
         Ok(())
     }
 
@@ -820,29 +818,14 @@ impl RecorderEngine {
         if let Ok(mut rb) = self.shared.ring_buffer.lock() {
             rb.clear();
         }
-        let msg = if self.language == Language::SimplifiedChinese {
-            "即时回放已关闭"
-        } else {
-            "Instant Replay disabled"
-        };
-        self.shared.set_status(msg);
+        self.shared.set_status(StatusEvent::ReplayDisabled);
     }
 
     pub fn save_replay(&mut self) {
-        let zh = self.language == Language::SimplifiedChinese;
         if !self.is_replay_armed {
-            let msg = if zh {
-                format!(
-                    "即时回放未开启 — 请先按 {} 开启",
-                    self.hotkeys.toggle_replay.display_label()
-                )
-            } else {
-                format!(
-                    "Instant Replay is disabled — enable it first ({})",
-                    self.hotkeys.toggle_replay.display_label()
-                )
-            };
-            self.shared.set_status(msg);
+            self.shared.set_status(StatusEvent::ReplayDisabledHint {
+                toggle_hotkey: self.hotkeys.toggle_replay,
+            });
             return;
         }
 
@@ -854,12 +837,7 @@ impl RecorderEngine {
             .and_then(|rb| rb.snapshot());
 
         let Some(ts_bytes) = snapshot else {
-            let msg = if zh {
-                "回放缓存仍在建立中 — 请等待 1–2 秒"
-            } else {
-                "Replay buffer is still filling — wait 1-2 seconds"
-            };
-            self.shared.set_status(msg);
+            self.shared.set_status(StatusEvent::ReplayBufferFilling);
             return;
         };
 
@@ -871,11 +849,7 @@ impl RecorderEngine {
         let captured_hmonitor = self
             .active_capture_hmonitor
             .or_else(|| self.selected_monitor_hmonitor());
-        shared.set_status(if zh {
-            "正在保存即时回放..."
-        } else {
-            "Saving replay snapshot..."
-        });
+        shared.set_status(StatusEvent::ReplaySaving);
 
         self.pending_remux.retain(|h| !h.is_finished());
         if let Ok(handle) = thread::Builder::new()
@@ -901,26 +875,14 @@ impl RecorderEngine {
                             size_bytes,
                             hmonitor: captured_hmonitor,
                         });
-                        let msg = if zh {
-                            format!(
-                                "已保存 {filename}（{}，用时 {elapsed_ms} ms）",
-                                format_bytes(size_bytes)
-                            )
-                        } else {
-                            format!(
-                                "Saved {filename} ({}) in {elapsed_ms} ms",
-                                format_bytes(size_bytes)
-                            )
-                        };
-                        shared.set_status(msg);
+                        shared.set_status(StatusEvent::ClipSaved {
+                            filename,
+                            size_bytes,
+                            elapsed_ms,
+                        });
                     }
                     Err(err) => {
-                        let msg = if zh {
-                            format!("保存回放失败：{err}")
-                        } else {
-                            format!("Failed to save replay: {err}")
-                        };
-                        shared.set_status(msg);
+                        shared.set_status(StatusEvent::ReplaySaveFailed(err.to_string()));
                     }
                 }
             })
@@ -936,28 +898,14 @@ impl RecorderEngine {
     pub fn set_language(&mut self, language: Language) {
         self.language = language;
         self.save_settings();
-        let msg = match language {
-            Language::English => "Language set to: English",
-            Language::SimplifiedChinese => "界面语言已切换为：简体中文",
-        };
-        self.shared.set_status(msg);
+        self.shared.set_status(StatusEvent::LanguageChanged(language));
     }
 
     pub fn set_show_save_banner(&mut self, enabled: bool) {
         self.show_save_banner = enabled;
         self.save_settings();
-        let msg = if self.language == Language::SimplifiedChinese {
-            if enabled {
-                "后台保存提示横幅已开启"
-            } else {
-                "后台保存提示横幅已关闭"
-            }
-        } else if enabled {
-            "Save notification banner enabled"
-        } else {
-            "Save notification banner disabled"
-        };
-        self.shared.set_status(msg);
+        self.shared
+            .set_status(StatusEvent::SaveBannerChanged(enabled));
     }
 
     pub fn toggle_show_save_banner(&mut self) {
@@ -968,18 +916,8 @@ impl RecorderEngine {
         self.audio_source = source;
         self.audio.set_source(source);
         self.save_settings();
-        let msg = if self.language == Language::SimplifiedChinese {
-            let label = match source {
-                AudioSource::SystemOnly => "仅系统声音",
-                AudioSource::MicOnly => "仅麦克风",
-                AudioSource::Both => "系统声音 + 麦克风",
-                AudioSource::None => "无",
-            };
-            format!("音频源已设为：{label}")
-        } else {
-            format!("Audio source set to: {}", source.label())
-        };
-        self.shared.set_status(msg);
+        self.shared
+            .set_status(StatusEvent::AudioSourceChanged(source));
     }
 
     pub fn toggle_system_audio(&mut self) {
@@ -1012,48 +950,24 @@ impl RecorderEngine {
             rb.set_max_duration(Duration::from_secs(secs));
         }
         self.save_settings();
-        let msg = if self.language == Language::SimplifiedChinese {
-            format!("即时回放缓存时长已设为 {secs} 秒")
-        } else {
-            format!("Instant Replay buffer window set to {secs}s")
-        };
-        self.shared.set_status(msg);
+        self.shared
+            .set_status(StatusEvent::ReplayDurationChanged(secs));
     }
 
     pub fn set_fps(&mut self, fps: u32) {
         self.fps = fps;
         self.save_settings();
-        let session_active = self.has_active_or_starting_session();
-        let msg = if self.language == Language::SimplifiedChinese {
-            if session_active {
-                format!("帧率已设为 {fps} FPS（下次捕获时生效）")
-            } else {
-                format!("帧率已设为 {fps} FPS")
-            }
-        } else if session_active {
-            format!("FPS set to {fps} (applies on next capture session)")
-        } else {
-            format!("FPS set to {fps}")
-        };
-        self.shared.set_status(msg);
+        let deferred = self.has_active_or_starting_session();
+        self.shared
+            .set_status(StatusEvent::FpsChanged { fps, deferred });
     }
 
     pub fn set_bitrate(&mut self, mbps: u32) {
         self.bitrate_mbps = mbps;
         self.save_settings();
-        let session_active = self.has_active_or_starting_session();
-        let msg = if self.language == Language::SimplifiedChinese {
-            if session_active {
-                format!("码率已设为 {mbps} Mbps（下次捕获时生效）")
-            } else {
-                format!("码率已设为 {mbps} Mbps")
-            }
-        } else if session_active {
-            format!("Bitrate set to {mbps} Mbps (applies on next capture session)")
-        } else {
-            format!("Bitrate set to {mbps} Mbps")
-        };
-        self.shared.set_status(msg);
+        let deferred = self.has_active_or_starting_session();
+        self.shared
+            .set_status(StatusEvent::BitrateChanged { mbps, deferred });
     }
 
     pub fn set_monitor_index(&mut self, index: usize) {
@@ -1068,66 +982,33 @@ impl RecorderEngine {
         self.saved_monitor_name = Some(self.monitors[index].name.clone());
         self.save_settings();
         let m = &self.monitors[self.monitor_index];
-        let session_active = self.has_active_or_starting_session();
-        let msg = if self.language == Language::SimplifiedChinese {
-            let note = if session_active {
-                "（下次捕获时生效）"
-            } else {
-                ""
-            };
-            format!("目标显示器：{} ({}x{}){note}", m.name, m.width, m.height)
-        } else {
-            let note = if session_active {
-                " (applies on next capture session)"
-            } else {
-                ""
-            };
-            format!(
-                "Target monitor: {} ({}x{}){note}",
-                m.name, m.width, m.height
-            )
-        };
-        self.shared.set_status(msg);
+        let deferred = self.has_active_or_starting_session();
+        self.shared.set_status(StatusEvent::MonitorChanged {
+            name: m.name.clone(),
+            width: m.width,
+            height: m.height,
+            deferred,
+        });
     }
 
     pub fn set_theme_mode(&mut self, mode: ThemeMode) {
         self.theme_mode = mode;
         self.save_settings();
-        let msg = if self.language == Language::SimplifiedChinese {
-            let label = match self.theme_mode {
-                ThemeMode::System => "跟随系统",
-                ThemeMode::Dark => "深色",
-                ThemeMode::Light => "浅色",
-            };
-            format!("主题已切换为：{label}")
-        } else {
-            format!("Theme set to: {}", self.theme_mode.label())
-        };
-        self.shared.set_status(msg);
+        self.shared.set_status(StatusEvent::ThemeChanged(mode));
     }
 
     pub fn set_output_dir(&mut self, dir: PathBuf) {
-        let zh = self.language == Language::SimplifiedChinese;
         if let Err(err) = std::fs::create_dir_all(dir.join("Recordings"))
             .and_then(|_| std::fs::create_dir_all(dir.join("Replays")))
         {
-            let msg = if zh {
-                format!("无法准备保存目录：{err}")
-            } else {
-                format!("Failed to prepare output folder: {err}")
-            };
-            self.shared.set_status(msg);
+            self.shared
+                .set_status(StatusEvent::OutputDirPrepareFailed(err.to_string()));
             return;
         }
-        self.output_dir = Arc::new(dir);
+        self.output_dir = Arc::new(dir.clone());
         self.save_settings();
         self.refresh_recent_clips();
-        let msg = if zh {
-            format!("保存目录已设为：{}", self.output_dir.display())
-        } else {
-            format!("Output folder set to: {}", self.output_dir.display())
-        };
-        self.shared.set_status(msg);
+        self.shared.set_status(StatusEvent::OutputDirChanged(dir));
     }
 
     pub fn refresh_recent_clips(&self) {
@@ -1220,66 +1101,30 @@ impl RecorderEngine {
         &mut self,
         slot: HotkeySlot,
         binding: HotkeyBinding,
-    ) -> std::result::Result<HotkeyConfig, String> {
-        let zh = self.language == Language::SimplifiedChinese;
-        let slot_label = |s: HotkeySlot| -> &'static str {
-            if zh {
-                match s {
-                    HotkeySlot::OpenApp => "显示 / 隐藏窗口",
-                    HotkeySlot::ToggleReplay => "即时回放",
-                    HotkeySlot::ToggleRecording => "开始 / 停止录制",
-                    HotkeySlot::SaveReplay => "保存回放",
-                }
-            } else {
-                s.label()
-            }
-        };
-        if let Some(conflict) = self.hotkeys.find_conflict(slot, binding) {
-            let msg = if zh {
-                format!(
-                    "{} 已被「{}」占用",
-                    binding.display_label(),
-                    slot_label(conflict)
-                )
-            } else {
-                format!(
-                    "{} is already bound to {}",
-                    binding.display_label(),
-                    conflict.label()
-                )
-            };
-            self.shared.set_status(msg.clone());
-            return Err(msg);
+    ) -> std::result::Result<HotkeyConfig, HotkeySlot> {
+        if let Some(conflict_slot) = self.hotkeys.find_conflict(slot, binding) {
+            self.shared.set_status(StatusEvent::HotkeyConflict {
+                binding,
+                conflict_slot,
+            });
+            return Err(conflict_slot);
         }
         self.hotkeys.set(slot, binding);
         self.save_settings();
-        let msg = if zh {
-            format!("{} 快捷键已设为 {}", slot_label(slot), binding.display_label())
-        } else {
-            format!(
-                "{} hotkey set to {}",
-                slot.label(),
-                binding.display_label()
-            )
-        };
-        self.shared.set_status(msg);
+        self.shared
+            .set_status(StatusEvent::HotkeyChanged { slot, binding });
         Ok(self.hotkeys.clone())
     }
 
     pub fn reset_hotkeys(&mut self) -> HotkeyConfig {
         self.hotkeys = HotkeyConfig::default();
         self.save_settings();
-        let msg = if self.language == Language::SimplifiedChinese {
-            "快捷键已恢复默认"
-        } else {
-            "Hotkeys reset to defaults"
-        };
-        self.shared.set_status(msg);
+        self.shared.set_status(StatusEvent::HotkeysReset);
         self.hotkeys.clone()
     }
 
-    pub fn set_status_message(&self, msg: impl Into<String>) {
-        self.shared.set_status(msg);
+    pub fn set_status(&self, status: StatusEvent) {
+        self.shared.set_status(status);
     }
 
     pub fn current_settings(&self) -> AppSettings {
@@ -1303,7 +1148,7 @@ impl RecorderEngine {
     pub fn save_settings(&self) {
         if let Err(err) = self.current_settings().save() {
             self.shared
-                .set_status(format!("Failed to save settings: {err}"));
+                .set_status(StatusEvent::SettingsSaveFailed(err.to_string()));
         }
     }
 
@@ -1383,7 +1228,6 @@ impl RecorderEngine {
         let audio_mixer = self.audio.mixer_handle();
         let shared = Arc::clone(&self.shared);
         let session_state = Arc::clone(&self.session_state);
-        let zh = self.language == Language::SimplifiedChinese;
 
         self.session_gen = self.session_gen.wrapping_add(1);
         let generation = self.session_gen;
@@ -1417,12 +1261,7 @@ impl RecorderEngine {
                         }
                     }
                     shared.replay_armed.store(false, Ordering::SeqCst);
-                    let msg = if zh {
-                        format!("无法启动捕获会话：{err}")
-                    } else {
-                        format!("Failed to start capture session: {err}")
-                    };
-                    shared.set_status(msg);
+                    shared.set_status(StatusEvent::CaptureSessionStartFailed(err.to_string()));
                     shared.session_start_failed.store(true, Ordering::Release);
                     reset_state_if_gen(&session_state);
                 };
@@ -1658,7 +1497,7 @@ impl RecorderEngine {
                                 .ok()
                                 .and_then(|g| g.clone())
                                 .unwrap_or_else(|| "FFmpeg exited with no output".into());
-                            demux_shared.set_status(format!("Encoder error: {err_msg}"));
+                            demux_shared.set_status(StatusEvent::EncoderError(err_msg));
                         }
                     })
                     .ok();
@@ -2003,7 +1842,7 @@ mod tests {
             recent_clips: Mutex::new(Arc::from(vec![clip_a.clone(), clip_b.clone()])),
             saved_events: Mutex::new(Vec::new()),
             clip_scan_in_flight: AtomicBool::new(false),
-            status_message: Mutex::new(Arc::from("Ready")),
+            status: Mutex::new(StatusEvent::Ready),
             cached_headers: Mutex::new(None),
             revision: AtomicU64::new(7),
         };

@@ -15,7 +15,7 @@ use gpui::{
     AnimationExt as _, AnyElement, Context, FontWeight, MouseButton, ObjectFit, SharedString,
 };
 
-use crate::engine::{format_bytes, format_duration, ClipKind, EngineSnapshot};
+use crate::engine::{format_bytes, format_duration, ClipKind, EngineSnapshot, StatusEvent};
 
 use super::i18n::Strings;
 use super::icons::{
@@ -125,12 +125,13 @@ impl FluentCastApp {
             s.status_recording(&format_duration(snap.recording_elapsed_secs))
         } else if armed {
             s.status_replay_armed(snap.replay_buffered_secs, snap.replay_duration_secs)
-        } else if snap.status_message.starts_with("Ready")
-            || snap.status_message.starts_with("就绪")
-        {
+        } else if matches!(
+            snap.status,
+            StatusEvent::Ready | StatusEvent::ReadyWithEncoder(_)
+        ) {
             s.ready.to_string()
         } else {
-            snap.status_message.to_string()
+            s.format_status(&snap.status)
         };
 
         let status_dot = if is_rec {
@@ -819,13 +820,9 @@ impl FluentCastApp {
                                                                                             &path_to_reveal,
                                                                                         );
                                                                                     } else {
-                                                                                        let s = Strings::for_language(
-                                                                                            this.engine
-                                                                                                .language(),
-                                                                                        );
                                                                                         this.engine
-                                                                                            .set_status_message(
-                                                                                                s.clip_missing_refreshed,
+                                                                                            .set_status(
+                                                                                                StatusEvent::ClipMissingRefreshed,
                                                                                             );
                                                                                         this.engine
                                                                                             .refresh_recent_clips();
@@ -901,13 +898,9 @@ impl FluentCastApp {
                                                                             &path_to_open,
                                                                         );
                                                                     } else {
-                                                                        let s = Strings::for_language(
-                                                                            this.engine.language(),
+                                                                        this.engine.set_status(
+                                                                            StatusEvent::ClipMissingRefreshed,
                                                                         );
-                                                                        this.engine
-                                                                            .set_status_message(
-                                                                                s.clip_missing_refreshed,
-                                                                            );
                                                                         this.engine
                                                                             .refresh_recent_clips();
                                                                         cx.notify();
@@ -979,7 +972,7 @@ impl FluentCastApp {
                                             div()
                                                 .text_color(t.accent)
                                                 .font_weight(FontWeight::MEDIUM)
-                                                .child(snap.encoder_label),
+                                                .child(s.encoder_label(snap.detected_encoder)),
                                         ),
                                 )
                                 .child(

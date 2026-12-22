@@ -41,8 +41,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::engine::hotkeys::{GlobalHotkeys, HotkeyAction, HotkeyBinding, HotkeySlot};
 use crate::engine::settings::Language;
-use crate::engine::{EngineSnapshot, RecorderEngine};
-use i18n::Strings;
+use crate::engine::{EngineSnapshot, RecorderEngine, StatusEvent};
 use theme::FluentTheme;
 
 actions!(fluent_cast, [Cancel]);
@@ -262,7 +261,7 @@ impl FluentCastApp {
                 let keep_going = this.update(cx, |app, cx| {
                     let mut changed = false;
                     if let Some(warn) = app.hotkeys.take_warning() {
-                        app.engine.set_status_message(warn);
+                        app.engine.set_status(StatusEvent::RawWarning(warn));
                         changed = true;
                     }
                     while let Some(action) = app.hotkeys.try_recv() {
@@ -498,8 +497,7 @@ impl FluentCastApp {
     fn handle_cancel(&mut self, _: &Cancel, window: &mut Window, cx: &mut Context<Self>) {
         if self.listening_hotkey.is_some() {
             self.cancel_listening_hotkey();
-            let s = Strings::for_language(self.engine.language());
-            self.engine.set_status_message(s.hotkey_cancelled);
+            self.engine.set_status(StatusEvent::HotkeyCancelled);
             cx.notify();
         } else if self.open_dropdown.is_some() {
             self.close_dropdown(cx);
@@ -561,9 +559,7 @@ impl FluentCastApp {
         self.listening_hotkey = Some(slot);
         self.hotkeys.set_suspended(true);
         self.focus_handle.focus(window, cx);
-        let s = Strings::for_language(self.engine.language());
-        self.engine
-            .set_status_message(s.press_hotkey_status(slot));
+        self.engine.set_status(StatusEvent::HotkeyPressPrompt(slot));
         cx.notify();
     }
 
@@ -589,8 +585,7 @@ impl FluentCastApp {
         let key = &event.keystroke.key;
         if key.eq_ignore_ascii_case("escape") {
             self.cancel_listening_hotkey();
-            let s = Strings::for_language(self.engine.language());
-            self.engine.set_status_message(s.hotkey_cancelled);
+            self.engine.set_status(StatusEvent::HotkeyCancelled);
             cx.notify();
             return;
         }
@@ -616,8 +611,7 @@ impl FluentCastApp {
                     | "capslock"
             );
             if !is_modifier_only {
-                let s = Strings::for_language(self.engine.language());
-                self.engine.set_status_message(s.hotkey_need_modifier);
+                self.engine.set_status(StatusEvent::HotkeyNeedModifier);
                 cx.notify();
             }
         }

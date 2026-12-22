@@ -2,9 +2,11 @@
 //! Chinese. Provides static labels, enum display helpers, and formatted status
 //! strings resolved from the active `Language` setting.
 
+use crate::engine::audio::AudioSource;
+use crate::engine::encoder::HardwareEncoder;
 use crate::engine::hotkeys::HotkeySlot;
 use crate::engine::settings::{Language, ThemeMode};
-use crate::engine::ClipKind;
+use crate::engine::{format_bytes, ClipKind, StatusEvent};
 
 pub struct Strings {
     // Main page
@@ -309,6 +311,287 @@ impl Strings {
             format!("Press a new hotkey for {label} (Esc to cancel)")
         }
     }
+
+    pub fn encoder_label(&self, encoder: Option<HardwareEncoder>) -> &'static str {
+        match encoder {
+            Some(enc) => enc.display_label(),
+            None if self.is_zh => "检测中...",
+            None => "Detecting...",
+        }
+    }
+
+    pub fn audio_source_label(&self, source: AudioSource) -> &'static str {
+        if self.is_zh {
+            match source {
+                AudioSource::SystemOnly => "仅系统声音",
+                AudioSource::MicOnly => "仅麦克风",
+                AudioSource::Both => "系统声音 + 麦克风",
+                AudioSource::None => "无",
+            }
+        } else {
+            source.label()
+        }
+    }
+
+    pub fn format_status(&self, event: &StatusEvent) -> String {
+        match event {
+            StatusEvent::Ready => self.ready.to_string(),
+            StatusEvent::ReadyWithEncoder(enc) => {
+                if self.is_zh {
+                    format!("就绪 • 编码器：{}", enc.display_label())
+                } else {
+                    format!("Ready • Detected encoder: {}", enc.display_label())
+                }
+            }
+            StatusEvent::RecordingStarted => {
+                if self.is_zh {
+                    "正在录制（MPEG-TS 防崩溃，停止时自动封装为 MP4）".into()
+                } else {
+                    "Recording started (crash-safe MPEG-TS → MP4 on stop)".into()
+                }
+            }
+            StatusEvent::RecordingStoppedNoData => {
+                if self.is_zh {
+                    "录制已停止（未捕获到数据）".into()
+                } else {
+                    "Recording stopped (no data captured)".into()
+                }
+            }
+            StatusEvent::RecordingFinalizing => {
+                if self.is_zh {
+                    "正在封装录制文件为 MP4...".into()
+                } else {
+                    "Finalizing recording to MP4...".into()
+                }
+            }
+            StatusEvent::RecordingStartFailed(err) => {
+                if self.is_zh {
+                    format!("无法开始录制：{err}")
+                } else {
+                    format!("Failed to start recording: {err}")
+                }
+            }
+            StatusEvent::RecordingFinalizeFailed(err) => {
+                if self.is_zh {
+                    format!("封装录制文件失败：{err}")
+                } else {
+                    format!("Failed to finalize recording: {err}")
+                }
+            }
+            StatusEvent::ReplayArmed { duration_secs } => {
+                if self.is_zh {
+                    format!("即时回放已开启 • 内存缓存最近 {duration_secs} 秒")
+                } else {
+                    format!("Instant Replay armed • Buffering last {duration_secs}s in RAM")
+                }
+            }
+            StatusEvent::ReplayDisabled => {
+                if self.is_zh {
+                    "即时回放已关闭".into()
+                } else {
+                    "Instant Replay disabled".into()
+                }
+            }
+            StatusEvent::ReplayEnableFailed(err) => {
+                if self.is_zh {
+                    format!("无法开启即时回放：{err}")
+                } else {
+                    format!("Failed to enable Instant Replay: {err}")
+                }
+            }
+            StatusEvent::ReplayDisabledHint { toggle_hotkey } => {
+                let key = toggle_hotkey.display_label();
+                if self.is_zh {
+                    format!("即时回放未开启 — 请先按 {key} 开启")
+                } else {
+                    format!("Instant Replay is disabled — enable it first ({key})")
+                }
+            }
+            StatusEvent::ReplayBufferFilling => {
+                if self.is_zh {
+                    "回放缓存仍在建立中 — 请等待 1–2 秒".into()
+                } else {
+                    "Replay buffer is still filling — wait 1-2 seconds".into()
+                }
+            }
+            StatusEvent::ReplaySaving => {
+                if self.is_zh {
+                    "正在保存即时回放...".into()
+                } else {
+                    "Saving replay snapshot...".into()
+                }
+            }
+            StatusEvent::ReplaySaveFailed(err) => {
+                if self.is_zh {
+                    format!("保存回放失败：{err}")
+                } else {
+                    format!("Failed to save replay: {err}")
+                }
+            }
+            StatusEvent::ClipSaved {
+                filename,
+                size_bytes,
+                elapsed_ms,
+            } => {
+                let size = format_bytes(*size_bytes);
+                if self.is_zh {
+                    format!("已保存 {filename}（{size}，用时 {elapsed_ms} ms）")
+                } else {
+                    format!("Saved {filename} ({size}) in {elapsed_ms} ms")
+                }
+            }
+            StatusEvent::LanguageChanged(lang) => match lang {
+                Language::English => "Language set to: English".into(),
+                Language::SimplifiedChinese => "界面语言已切换为：简体中文".into(),
+            },
+            StatusEvent::SaveBannerChanged(enabled) => {
+                if self.is_zh {
+                    if *enabled {
+                        "后台保存提示横幅已开启".into()
+                    } else {
+                        "后台保存提示横幅已关闭".into()
+                    }
+                } else if *enabled {
+                    "Save notification banner enabled".into()
+                } else {
+                    "Save notification banner disabled".into()
+                }
+            }
+            StatusEvent::AudioSourceChanged(source) => {
+                let label = self.audio_source_label(*source);
+                if self.is_zh {
+                    format!("音频源已设为：{label}")
+                } else {
+                    format!("Audio source set to: {label}")
+                }
+            }
+            StatusEvent::ReplayDurationChanged(secs) => {
+                if self.is_zh {
+                    format!("即时回放缓存时长已设为 {secs} 秒")
+                } else {
+                    format!("Instant Replay buffer window set to {secs}s")
+                }
+            }
+            StatusEvent::FpsChanged { fps, deferred } => {
+                if self.is_zh {
+                    if *deferred {
+                        format!("帧率已设为 {fps} FPS（下次捕获时生效）")
+                    } else {
+                        format!("帧率已设为 {fps} FPS")
+                    }
+                } else if *deferred {
+                    format!("FPS set to {fps} (applies on next capture session)")
+                } else {
+                    format!("FPS set to {fps}")
+                }
+            }
+            StatusEvent::BitrateChanged { mbps, deferred } => {
+                if self.is_zh {
+                    if *deferred {
+                        format!("码率已设为 {mbps} Mbps（下次捕获时生效）")
+                    } else {
+                        format!("码率已设为 {mbps} Mbps")
+                    }
+                } else if *deferred {
+                    format!("Bitrate set to {mbps} Mbps (applies on next capture session)")
+                } else {
+                    format!("Bitrate set to {mbps} Mbps")
+                }
+            }
+            StatusEvent::MonitorChanged {
+                name,
+                width,
+                height,
+                deferred,
+            } => {
+                if self.is_zh {
+                    let note = if *deferred { "（下次捕获时生效）" } else { "" };
+                    format!("目标显示器：{name} ({width}x{height}){note}")
+                } else {
+                    let note = if *deferred {
+                        " (applies on next capture session)"
+                    } else {
+                        ""
+                    };
+                    format!("Target monitor: {name} ({width}x{height}){note}")
+                }
+            }
+            StatusEvent::ThemeChanged(mode) => {
+                let label = self.theme_label(*mode);
+                if self.is_zh {
+                    format!("主题已切换为：{label}")
+                } else {
+                    format!("Theme set to: {label}")
+                }
+            }
+            StatusEvent::OutputDirChanged(dir) => {
+                if self.is_zh {
+                    format!("保存目录已设为：{}", dir.display())
+                } else {
+                    format!("Output folder set to: {}", dir.display())
+                }
+            }
+            StatusEvent::OutputDirPrepareFailed(err) => {
+                if self.is_zh {
+                    format!("无法准备保存目录：{err}")
+                } else {
+                    format!("Failed to prepare output folder: {err}")
+                }
+            }
+            StatusEvent::HotkeyConflict {
+                binding,
+                conflict_slot,
+            } => {
+                let key = binding.display_label();
+                if self.is_zh {
+                    format!("{key} 已被「{}」占用", self.hotkey_slot_label(*conflict_slot))
+                } else {
+                    format!("{key} is already bound to {}", conflict_slot.label())
+                }
+            }
+            StatusEvent::HotkeyChanged { slot, binding } => {
+                let key = binding.display_label();
+                if self.is_zh {
+                    format!("{} 快捷键已设为 {key}", self.hotkey_slot_label(*slot))
+                } else {
+                    format!("{} hotkey set to {key}", slot.label())
+                }
+            }
+            StatusEvent::HotkeysReset => {
+                if self.is_zh {
+                    "快捷键已恢复默认".into()
+                } else {
+                    "Hotkeys reset to defaults".into()
+                }
+            }
+            StatusEvent::HotkeyPressPrompt(slot) => self.press_hotkey_status(*slot),
+            StatusEvent::HotkeyCancelled => self.hotkey_cancelled.to_string(),
+            StatusEvent::HotkeyNeedModifier => self.hotkey_need_modifier.to_string(),
+            StatusEvent::ClipMissingRefreshed => self.clip_missing_refreshed.to_string(),
+            StatusEvent::CaptureSessionStartFailed(err) => {
+                if self.is_zh {
+                    format!("无法启动捕获会话：{err}")
+                } else {
+                    format!("Failed to start capture session: {err}")
+                }
+            }
+            StatusEvent::EncoderError(err) => {
+                if self.is_zh {
+                    format!("编码器错误：{err}")
+                } else {
+                    format!("Encoder error: {err}")
+                }
+            }
+            StatusEvent::SettingsSaveFailed(err) => {
+                if self.is_zh {
+                    format!("保存设置失败：{err}")
+                } else {
+                    format!("Failed to save settings: {err}")
+                }
+            }
+            StatusEvent::RawWarning(msg) => msg.clone(),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -345,5 +628,30 @@ mod tests {
             .info_hotkeys_summary("Alt+Z", "Alt+F8", "Alt+F9", "Alt+F10")
             .contains("窗口"));
         assert!(zh.press_hotkey_status(HotkeySlot::OpenApp).contains("显示 / 隐藏窗口"));
+        assert_eq!(en.encoder_label(None), "Detecting...");
+        assert_eq!(zh.encoder_label(None), "检测中...");
+        assert_eq!(
+            en.format_status(&StatusEvent::RecordingStarted),
+            "Recording started (crash-safe MPEG-TS → MP4 on stop)"
+        );
+        assert_eq!(
+            zh.format_status(&StatusEvent::RecordingStarted),
+            "正在录制（MPEG-TS 防崩溃，停止时自动封装为 MP4）"
+        );
+        assert!(en
+            .format_status(&StatusEvent::FpsChanged {
+                fps: 60,
+                deferred: true,
+            })
+            .contains("next capture session"));
+        assert!(zh
+            .format_status(&StatusEvent::FpsChanged {
+                fps: 60,
+                deferred: true,
+            })
+            .contains("下次捕获时生效"));
+        assert!(zh
+            .format_status(&StatusEvent::SaveBannerChanged(false))
+            .contains("已关闭"));
     }
 }

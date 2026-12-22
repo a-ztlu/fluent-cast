@@ -25,16 +25,6 @@ pub enum ThemeMode {
     Light,
 }
 
-impl ThemeMode {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::System => "System",
-            Self::Dark => "Dark",
-            Self::Light => "Light",
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Language {
     English,

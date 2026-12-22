@@ -864,7 +864,7 @@ impl FluentCastApp {
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(t.accent)
-                            .child(snap.encoder_label),
+                            .child(s.encoder_label(snap.detected_encoder)),
                     ))
                     .child(SettingsCard::new(
                         ICON_FOLDER,
