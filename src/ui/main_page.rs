@@ -26,8 +26,70 @@ use super::icons::{
 use super::theme::FluentTheme;
 use super::{
     open_file_default_app, open_folder_in_explorer, paint_ring, reveal_in_explorer,
-    rounded_rect_progress_points, visible_recent_clip_slots, FluentCastApp, Page, CREATE_NO_WINDOW,
+    rounded_rect_progress_points, smoothstep, visible_recent_clip_slots, FluentCastApp, Page,
+    CREATE_NO_WINDOW,
 };
+
+fn render_idle_tile_subtitle(
+    hotkey_label: String,
+    desc_label: String,
+    hover_anim: f32,
+    t: FluentTheme,
+) -> AnyElement {
+    let hover_t = smoothstep(hover_anim);
+    let hotkey_opacity = 1.0 - hover_t;
+    div()
+        .relative()
+        .w_full()
+        .h(px(20.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(hotkey_opacity > 0.005, |el| {
+            el.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .opacity(hotkey_opacity)
+                    .child(
+                        div()
+                            .px_2()
+                            .py_0p5()
+                            .rounded_sm()
+                            .bg(t.control_bg)
+                            .border_1()
+                            .border_color(t.control_border)
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t.text_secondary)
+                            .whitespace_nowrap()
+                            .child(hotkey_label),
+                    ),
+            )
+        })
+        .when(hover_t > 0.005, |el| {
+            el.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .opacity(hover_t)
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(t.text_secondary)
+                            .whitespace_nowrap()
+                            .child(desc_label),
+                    ),
+            )
+        })
+        .into_any_element()
+}
 
 impl FluentCastApp {
     /// Page 1: Portrait Main Page styled after the WinUI 3 reference.
@@ -163,10 +225,11 @@ impl FluentCastApp {
                                             )
                                             .child(
                                                 div()
+                                                    .w_full()
                                                     .flex()
                                                     .flex_col()
                                                     .items_center()
-                                                    .gap_0p5()
+                                                    .gap_1()
                                                     .child(
                                                         div()
                                                             .text_sm()
@@ -179,24 +242,36 @@ impl FluentCastApp {
                                                                 s.record
                                                             }),
                                                     )
-                                                    .child(
+                                                    .child(if is_rec {
                                                         div()
+                                                            .h(px(20.0))
+                                                            .flex()
+                                                            .items_center()
+                                                            .justify_center()
                                                             .text_xs()
-                                                            .text_color(if is_rec {
-                                                                t.critical_text
-                                                            } else {
-                                                                t.text_secondary
-                                                            })
+                                                            .text_color(t.critical_text)
                                                             .whitespace_nowrap()
-                                                            .child(if is_rec {
-                                                                format_duration(
-                                                                    snap.recording_elapsed_secs,
-                                                                )
-                                                            } else {
-                                                                s.record_tile_desc.to_string()
-                                                            }),
-                                                    ),
+                                                            .child(format_duration(
+                                                                snap.recording_elapsed_secs,
+                                                            ))
+                                                            .into_any_element()
+                                                    } else {
+                                                        render_idle_tile_subtitle(
+                                                            snap.hotkeys
+                                                                .toggle_recording
+                                                                .display_label(),
+                                                            s.record_tile_desc.to_string(),
+                                                            self.record_hover_anim,
+                                                            t,
+                                                        )
+                                                    }),
                                             )
+                                            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                                                if this.record_tile_hovered != *hovered {
+                                                    this.record_tile_hovered = *hovered;
+                                                    cx.notify();
+                                                }
+                                            }))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.engine.toggle_recording();
                                                 cx.notify();
@@ -279,10 +354,11 @@ impl FluentCastApp {
                                             )
                                             .child(
                                                 div()
+                                                    .w_full()
                                                     .flex()
                                                     .flex_col()
                                                     .items_center()
-                                                    .gap_0p5()
+                                                    .gap_1()
                                                     .child(
                                                         div()
                                                             .text_sm()
@@ -291,33 +367,41 @@ impl FluentCastApp {
                                                             .whitespace_nowrap()
                                                             .child(s.instant_replay),
                                                     )
-                                                    .child(
+                                                    .child(if armed {
                                                         div()
+                                                            .h(px(20.0))
+                                                            .flex()
+                                                            .items_center()
+                                                            .justify_center()
                                                             .text_xs()
-                                                            .font_weight(if armed {
-                                                                FontWeight::MEDIUM
-                                                            } else {
-                                                                FontWeight::NORMAL
-                                                            })
-                                                            .text_color(if armed {
-                                                                t.accent
-                                                            } else {
-                                                                t.text_secondary
-                                                            })
+                                                            .font_weight(FontWeight::MEDIUM)
+                                                            .text_color(t.accent)
                                                             .whitespace_nowrap()
-                                                            .child(if armed {
-                                                                format!(
-                                                                    "{:.0}s / {}s",
-                                                                    snap.replay_buffered_secs,
-                                                                    snap.replay_duration_secs
-                                                                )
-                                                            } else {
-                                                                s.replay_tile_desc(
-                                                                    snap.replay_duration_secs,
-                                                                )
-                                                            }),
-                                                    ),
+                                                            .child(format!(
+                                                                "{:.0}s / {}s",
+                                                                snap.replay_buffered_secs,
+                                                                snap.replay_duration_secs
+                                                            ))
+                                                            .into_any_element()
+                                                    } else {
+                                                        render_idle_tile_subtitle(
+                                                            snap.hotkeys
+                                                                .toggle_replay
+                                                                .display_label(),
+                                                            s.replay_tile_desc(
+                                                                snap.replay_duration_secs,
+                                                            ),
+                                                            self.replay_hover_anim,
+                                                            t,
+                                                        )
+                                                    }),
                                             )
+                                            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                                                if this.replay_tile_hovered != *hovered {
+                                                    this.replay_tile_hovered = *hovered;
+                                                    cx.notify();
+                                                }
+                                            }))
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.engine.toggle_replay();
                                                 this.sync_window_size(window);

@@ -107,6 +107,10 @@ pub struct FluentCastApp {
     pub(super) sys_toggle_anim: f32,
     pub(super) mic_toggle_anim: f32,
     pub(super) banner_toggle_anim: f32,
+    pub(super) record_tile_hovered: bool,
+    pub(super) replay_tile_hovered: bool,
+    pub(super) record_hover_anim: f32,
+    pub(super) replay_hover_anim: f32,
     pub(super) display_replay_fill: f32,
     pub(super) display_sys_level: f32,
     pub(super) display_mic_level: f32,
@@ -355,6 +359,10 @@ impl FluentCastApp {
             sys_toggle_anim,
             mic_toggle_anim,
             banner_toggle_anim,
+            record_tile_hovered: false,
+            replay_tile_hovered: false,
+            record_hover_anim: 0.0,
+            replay_hover_anim: 0.0,
             display_replay_fill: 0.0,
             display_sys_level: 0.0,
             display_mic_level: 0.0,
@@ -420,6 +428,8 @@ impl FluentCastApp {
         self.is_window_active = active;
         if !active {
             self.cancel_listening_hotkey();
+            self.record_tile_hovered = false;
+            self.replay_tile_hovered = false;
         }
         true
     }
@@ -689,6 +699,25 @@ impl FluentCastApp {
         self.mic_toggle_anim = next_mic;
         self.banner_toggle_anim = next_banner;
         animating |= moved_sys || moved_mic || moved_banner;
+
+        let hover_step = if dt > 0.0 { dt / 0.16 } else { 0.0 };
+        let rec_hover_target = if self.record_tile_hovered && !snap.is_recording {
+            1.0
+        } else {
+            0.0
+        };
+        let rep_hover_target = if self.replay_tile_hovered && !snap.is_replay_armed {
+            1.0
+        } else {
+            0.0
+        };
+        let (next_rec_hover, moved_rec_hover) =
+            step_toward(self.record_hover_anim, rec_hover_target, hover_step);
+        let (next_rep_hover, moved_rep_hover) =
+            step_toward(self.replay_hover_anim, rep_hover_target, hover_step);
+        self.record_hover_anim = next_rec_hover;
+        self.replay_hover_anim = next_rep_hover;
+        animating |= moved_rec_hover || moved_rep_hover;
 
         let target_fill = if snap.is_replay_armed && snap.replay_duration_secs > 0 {
             (snap.replay_buffered_secs / snap.replay_duration_secs as f32).clamp(0.0, 1.0)
