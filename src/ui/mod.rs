@@ -39,7 +39,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     HWND_TOPMOST, SWP_NOMOVE, SWP_NOSIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW,
 };
 
-use crate::engine::hotkeys::{GlobalHotkeys, HotkeyAction, HotkeyBinding, HotkeySlot};
+use crate::engine::hotkeys::{
+    probe_os_hotkey_available, GlobalHotkeys, HotkeyAction, HotkeyBinding, HotkeySlot,
+};
 use crate::engine::settings::Language;
 use crate::engine::{EngineSnapshot, RecorderEngine, StatusEvent};
 use theme::FluentTheme;
@@ -56,6 +58,16 @@ const INITIAL_WINDOW_HEIGHT: f32 = 470.0;
 pub(super) enum Page {
     Main,
     Settings,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum HotkeyConflictNotice {
+    InApp {
+        binding: HotkeyBinding,
+        conflict_slot: HotkeySlot,
+    },
+    ExternalApp(HotkeyBinding),
+    NeedModifier,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +97,9 @@ pub struct FluentCastApp {
     pub(super) hwnd_raw: isize,
     focus_handle: FocusHandle,
     pub(super) listening_hotkey: Option<HotkeySlot>,
+    pub(super) hotkey_failed_slots: Vec<HotkeySlot>,
+    last_hotkey_failed_rev: u64,
+    pub(super) hotkey_conflict: Option<HotkeyConflictNotice>,
     pub(super) page: Page,
     pub(super) recent_clips_expanded: bool,
     pub(super) audio_test_expanded: bool,
@@ -258,8 +273,17 @@ impl FluentCastApp {
                 let mut replay_toggled = false;
                 let keep_going = this.update(cx, |app, cx| {
                     let mut changed = false;
-                    if let Some(warn) = app.hotkeys.take_warning() {
-                        app.engine.set_status(StatusEvent::RawWarning(warn));
+                    let hk_rev = app.hotkeys.failed_revision();
+                    if hk_rev != app.last_hotkey_failed_rev {
+                        app.last_hotkey_failed_rev = hk_rev;
+                        let failed = app.hotkeys.failed_slots();
+                        if !failed.is_empty() {
+                            let bindings: Vec<_> =
+                                failed.iter().map(|&slot| app.engine.hotkey(slot)).collect();
+                            app.engine
+                                .set_status(StatusEvent::HotkeyInUseByOtherApp(bindings));
+                        }
+                        app.hotkey_failed_slots = failed;
                         changed = true;
                     }
                     while let Some(action) = app.hotkeys.try_recv() {
@@ -336,6 +360,9 @@ impl FluentCastApp {
             hwnd_raw,
             focus_handle,
             listening_hotkey: None,
+            hotkey_failed_slots: Vec::new(),
+            last_hotkey_failed_rev: 0,
+            hotkey_conflict: None,
             page: Page::Main,
             recent_clips_expanded: true,
             audio_test_expanded: true,
@@ -484,6 +511,7 @@ impl FluentCastApp {
     pub(super) fn navigate_to_main(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.close_dropdown(cx);
         self.cancel_listening_hotkey();
+        self.hotkey_conflict = None;
         self.page = Page::Main;
         self.page_anim_seq = self.page_anim_seq.wrapping_add(1);
         self.sync_window_size(window);
@@ -548,6 +576,7 @@ impl FluentCastApp {
             return;
         }
         self.close_dropdown(cx);
+        self.hotkey_conflict = None;
         self.listening_hotkey = Some(slot);
         self.hotkeys.set_suspended(true);
         self.focus_handle.focus(window, cx);
@@ -556,6 +585,7 @@ impl FluentCastApp {
     }
 
     pub(super) fn cancel_listening_hotkey(&mut self) {
+        self.hotkey_conflict = None;
         if self.listening_hotkey.take().is_some() {
             self.hotkeys.set_suspended(false);
         }
@@ -585,14 +615,26 @@ impl FluentCastApp {
         let mods = event.keystroke.modifiers;
         if let Some(binding) = HotkeyBinding::from_key_name(mods.alt, mods.control, mods.shift, key)
         {
-            match self.engine.set_hotkey(slot, binding) {
-                Ok(new_cfg) => {
-                    self.listening_hotkey = None;
-                    self.hotkeys.update_config(new_cfg);
-                }
-                Err(_) => {
-                    self.cancel_listening_hotkey();
-                }
+            if let Some(conflict_slot) = self.engine.find_hotkey_conflict(slot, binding) {
+                self.hotkey_conflict = Some(HotkeyConflictNotice::InApp {
+                    binding,
+                    conflict_slot,
+                });
+                self.engine.set_status(StatusEvent::HotkeyConflict {
+                    binding,
+                    conflict_slot,
+                });
+            } else if (self.engine.hotkey(slot) != binding
+                || self.hotkey_failed_slots.contains(&slot))
+                && !probe_os_hotkey_available(binding)
+            {
+                self.hotkey_conflict = Some(HotkeyConflictNotice::ExternalApp(binding));
+                self.engine
+                    .set_status(StatusEvent::HotkeyInUseByOtherApp(vec![binding]));
+            } else if let Ok(new_cfg) = self.engine.set_hotkey(slot, binding) {
+                self.listening_hotkey = None;
+                self.hotkey_conflict = None;
+                self.hotkeys.update_config(new_cfg);
             }
             cx.notify();
         } else {
@@ -603,6 +645,7 @@ impl FluentCastApp {
                     | "capslock"
             );
             if !is_modifier_only {
+                self.hotkey_conflict = Some(HotkeyConflictNotice::NeedModifier);
                 self.engine.set_status(StatusEvent::HotkeyNeedModifier);
                 cx.notify();
             }

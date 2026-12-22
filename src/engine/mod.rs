@@ -104,6 +104,7 @@ pub enum StatusEvent {
         binding: HotkeyBinding,
         conflict_slot: HotkeySlot,
     },
+    HotkeyInUseByOtherApp(Vec<HotkeyBinding>),
     HotkeyChanged {
         slot: HotkeySlot,
         binding: HotkeyBinding,
@@ -1095,6 +1096,18 @@ impl RecorderEngine {
                     shared.replace_clips(scan_recent_clips(&dir, MAX_RECENT_CLIPS));
                 }
             });
+    }
+
+    pub fn hotkey(&self, slot: HotkeySlot) -> HotkeyBinding {
+        self.hotkeys.get(slot)
+    }
+
+    pub fn find_hotkey_conflict(
+        &self,
+        slot: HotkeySlot,
+        binding: HotkeyBinding,
+    ) -> Option<HotkeySlot> {
+        self.hotkeys.find_conflict(slot, binding)
     }
 
     pub fn set_hotkey(

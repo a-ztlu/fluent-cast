@@ -4,7 +4,7 @@
 //! temporary suspension during key capture, conflict detection, and four
 //! actions (`OpenApp`, `ToggleReplay`, `ToggleRecording`, `SaveReplay`).
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
@@ -22,6 +22,7 @@ const HOTKEY_TOGGLE_REPLAY: i32 = 1;
 const HOTKEY_TOGGLE_RECORDING: i32 = 2;
 const HOTKEY_SAVE_REPLAY: i32 = 3;
 const HOTKEY_OPEN_APP: i32 = 4;
+const HOTKEY_PROBE_ID: i32 = 99;
 
 const WM_RELOAD_HOTKEYS: u32 = WM_APP + 1;
 const WM_SUSPEND_HOTKEYS: u32 = WM_APP + 2;
@@ -201,6 +202,43 @@ impl HotkeyConfig {
                 self.set(slot, defaults.get(slot));
             }
         }
+        // Resolve any duplicate bindings (e.g. from hand-edited settings.json).
+        for i in 0..HotkeySlot::ALL.len() {
+            let slot = HotkeySlot::ALL[i];
+            let current = self.get(slot);
+            let dup_of_earlier = HotkeySlot::ALL[..i]
+                .iter()
+                .any(|&earlier| self.get(earlier) == current);
+            if dup_of_earlier {
+                let fallback = defaults.get(slot);
+                if self.find_conflict(slot, fallback).is_none() {
+                    self.set(slot, fallback);
+                }
+            }
+        }
+    }
+}
+
+/// Probes whether Windows allows registering `binding` globally right now.
+/// Returns `false` if another application already owns the hotkey.
+pub fn probe_os_hotkey_available(binding: HotkeyBinding) -> bool {
+    if !binding.is_valid() {
+        return false;
+    }
+    unsafe {
+        let hwnd: HWND = std::ptr::null_mut();
+        let ok = RegisterHotKey(
+            hwnd,
+            HOTKEY_PROBE_ID,
+            binding.win32_modifiers(),
+            binding.vk,
+        );
+        if ok != 0 {
+            UnregisterHotKey(hwnd, HOTKEY_PROBE_ID);
+            true
+        } else {
+            false
+        }
     }
 }
 
@@ -342,7 +380,7 @@ unsafe fn unregister_all(hwnd: HWND) {
     }
 }
 
-unsafe fn register_all(hwnd: HWND, cfg: &HotkeyConfig) -> Option<String> {
+unsafe fn register_all(hwnd: HWND, cfg: &HotkeyConfig) -> Vec<HotkeySlot> {
     unregister_all(hwnd);
     let mut failed = Vec::new();
     for slot in HotkeySlot::ALL {
@@ -354,23 +392,17 @@ unsafe fn register_all(hwnd: HWND, cfg: &HotkeyConfig) -> Option<String> {
             binding.vk,
         );
         if ok == 0 {
-            failed.push(binding.display_label());
+            failed.push(slot);
         }
     }
-    if failed.is_empty() {
-        None
-    } else {
-        Some(format!(
-            "Could not register hotkey: {} (in use by another app)",
-            failed.join(", ")
-        ))
-    }
+    failed
 }
 
 pub struct GlobalHotkeys {
     thread_id: Arc<AtomicU32>,
     config: Arc<Mutex<HotkeyConfig>>,
-    last_warning: Arc<Mutex<Option<String>>>,
+    failed_slots: Arc<Mutex<Vec<HotkeySlot>>>,
+    failed_rev: Arc<AtomicU64>,
     rx: mpsc::Receiver<HotkeyAction>,
     handle: Option<JoinHandle<()>>,
 }
@@ -380,11 +412,13 @@ impl GlobalHotkeys {
         let (tx, rx) = mpsc::channel();
         let thread_id = Arc::new(AtomicU32::new(0));
         let config = Arc::new(Mutex::new(initial));
-        let last_warning = Arc::new(Mutex::new(None));
+        let failed_slots = Arc::new(Mutex::new(Vec::new()));
+        let failed_rev = Arc::new(AtomicU64::new(0));
 
         let tid_clone = Arc::clone(&thread_id);
         let config_clone = Arc::clone(&config);
-        let warning_clone = Arc::clone(&last_warning);
+        let failed_clone = Arc::clone(&failed_slots);
+        let rev_clone = Arc::clone(&failed_rev);
 
         let handle = thread::Builder::new()
             .name("replay-hotkeys".into())
@@ -394,10 +428,11 @@ impl GlobalHotkeys {
 
                 let hwnd: HWND = std::ptr::null_mut();
                 if let Ok(cfg) = config_clone.lock() {
-                    let warn = register_all(hwnd, &cfg);
-                    if let Ok(mut w) = warning_clone.lock() {
-                        *w = warn;
+                    let failed = register_all(hwnd, &cfg);
+                    if let Ok(mut guard) = failed_clone.lock() {
+                        *guard = failed;
                     }
+                    rev_clone.fetch_add(1, Ordering::Release);
                 }
 
                 let mut msg: MSG = std::mem::zeroed();
@@ -419,10 +454,11 @@ impl GlobalHotkeys {
                         }
                         WM_RELOAD_HOTKEYS => {
                             if let Ok(cfg) = config_clone.lock() {
-                                let warn = register_all(hwnd, &cfg);
-                                if let Ok(mut w) = warning_clone.lock() {
-                                    *w = warn;
+                                let failed = register_all(hwnd, &cfg);
+                                if let Ok(mut guard) = failed_clone.lock() {
+                                    *guard = failed;
                                 }
+                                rev_clone.fetch_add(1, Ordering::Release);
                             }
                         }
                         WM_SUSPEND_HOTKEYS => {
@@ -439,7 +475,8 @@ impl GlobalHotkeys {
         Self {
             thread_id,
             config,
-            last_warning,
+            failed_slots,
+            failed_rev,
             rx,
             handle,
         }
@@ -471,8 +508,16 @@ impl GlobalHotkeys {
         }
     }
 
-    pub fn take_warning(&self) -> Option<String> {
-        self.last_warning.lock().ok().and_then(|mut g| g.take())
+    pub fn failed_revision(&self) -> u64 {
+        self.failed_rev.load(Ordering::Acquire)
+    }
+
+    pub fn failed_slots(&self) -> Vec<HotkeySlot> {
+        self.failed_slots
+            .lock()
+            .ok()
+            .map(|g| g.clone())
+            .unwrap_or_default()
     }
 
     pub fn try_recv(&self) -> Option<HotkeyAction> {
@@ -551,5 +596,12 @@ mod tests {
         bad.open_app = HotkeyBinding::new(false, false, false, 0x5A); // unmodified Z
         bad.sanitize();
         assert_eq!(bad.open_app, HotkeyConfig::default().open_app);
+
+        // Duplicate bindings across slots are deduplicated on sanitize.
+        let mut dup = HotkeyConfig::default();
+        dup.toggle_recording = dup.open_app; // Alt+Z duplicated onto Record
+        dup.sanitize();
+        assert_ne!(dup.toggle_recording, dup.open_app);
+        assert_eq!(dup.toggle_recording, HotkeyConfig::default().toggle_recording);
     }
 }

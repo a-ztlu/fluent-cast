@@ -26,7 +26,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::engine::hotkeys::HotkeySlot;
 use crate::engine::settings::{Language, ThemeMode};
-use crate::engine::EngineSnapshot;
+use crate::engine::{EngineSnapshot, StatusEvent};
 
 use super::components::{AudioMeterRow, ComboButton, SectionHeading, SettingsCard, ToggleSwitch};
 use super::i18n::Strings;
@@ -36,7 +36,10 @@ use super::icons::{
     ICON_OPTIONS, ICON_SAVE, ICON_SPEAKER, ICON_TOP_SPEED,
 };
 use super::theme::FluentTheme;
-use super::{open_folder_in_explorer, ui_font, FluentCastApp, OpenDropdown, REPLAY_STOPS};
+use super::{
+    open_folder_in_explorer, ui_font, FluentCastApp, HotkeyConflictNotice, OpenDropdown,
+    REPLAY_STOPS,
+};
 
 static POPUP_PREV_WNDPROC: AtomicIsize = AtomicIsize::new(0);
 
@@ -966,11 +969,54 @@ impl FluentCastApp {
                                     .child(s.reset_defaults)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.cancel_listening_hotkey();
+                                        this.hotkey_conflict = None;
                                         let cfg = this.engine.reset_hotkeys();
                                         this.hotkeys.update_config(cfg);
                                         cx.notify();
                                     })),
                             ),
+                    )
+                    // Inline conflict notice for in-app duplicates, external-app collisions, or invalid keys
+                    .when_some(
+                        match self.hotkey_conflict {
+                            Some(HotkeyConflictNotice::InApp {
+                                binding,
+                                conflict_slot,
+                            }) => Some(s.format_status(&StatusEvent::HotkeyConflict {
+                                binding,
+                                conflict_slot,
+                            })),
+                            Some(HotkeyConflictNotice::ExternalApp(binding)) => {
+                                Some(s.hotkey_in_use_by_other_app(&[binding]))
+                            }
+                            Some(HotkeyConflictNotice::NeedModifier) => {
+                                Some(s.hotkey_need_modifier.to_string())
+                            }
+                            None if !self.hotkey_failed_slots.is_empty() => {
+                                let failed_bindings: Vec<_> = self
+                                    .hotkey_failed_slots
+                                    .iter()
+                                    .map(|&slot| snap.hotkeys.get(slot))
+                                    .collect();
+                                Some(s.hotkey_in_use_by_other_app(&failed_bindings))
+                            }
+                            None => None,
+                        },
+                        |el, msg| {
+                            el.child(
+                                div()
+                                    .mb_1()
+                                    .px_3()
+                                    .py_2()
+                                    .rounded_md()
+                                    .bg(t.critical_bg)
+                                    .border_1()
+                                    .border_color(t.critical)
+                                    .text_xs()
+                                    .text_color(t.critical_text)
+                                    .child(msg),
+                            )
+                        },
                     )
                     .children([
                         (
@@ -1001,6 +1047,18 @@ impl FluentCastApp {
                     .into_iter()
                     .map(|(slot, title, desc, id)| {
                         let is_listening = self.listening_hotkey == Some(slot);
+                        let is_os_conflict = self.hotkey_failed_slots.contains(&slot);
+                        let is_in_app_conflict = matches!(
+                            self.hotkey_conflict,
+                            Some(HotkeyConflictNotice::InApp { conflict_slot, .. })
+                                if conflict_slot == slot
+                        );
+                        let has_conflict = is_os_conflict || is_in_app_conflict;
+                        let card_desc = if is_os_conflict {
+                            s.hotkey_slot_in_use_desc
+                        } else {
+                            desc
+                        };
                         let key_label = if is_listening {
                             s.press_keys.to_string()
                         } else {
@@ -1009,7 +1067,7 @@ impl FluentCastApp {
                         SettingsCard::new(
                             ICON_KEYBOARD,
                             title,
-                            desc,
+                            card_desc,
                             t,
                             div()
                                 .id(id)
@@ -1021,17 +1079,23 @@ impl FluentCastApp {
                                 .border_1()
                                 .bg(if is_listening {
                                     t.accent
+                                } else if has_conflict {
+                                    t.critical_bg
                                 } else {
                                     t.control_bg
                                 })
                                 .border_color(if is_listening {
                                     t.accent
+                                } else if has_conflict {
+                                    t.critical
                                 } else {
                                     t.control_border
                                 })
                                 .hover(|s| {
                                     if is_listening {
                                         s.bg(t.accent_hover)
+                                    } else if has_conflict {
+                                        s.bg(t.critical_bg)
                                     } else {
                                         s.bg(t.control_bg_hover)
                                     }
@@ -1043,6 +1107,8 @@ impl FluentCastApp {
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(if is_listening {
                                     t.text_on_accent
+                                } else if has_conflict {
+                                    t.critical_text
                                 } else {
                                     t.text_primary
                                 })

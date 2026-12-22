@@ -4,7 +4,7 @@
 
 use crate::engine::audio::AudioSource;
 use crate::engine::encoder::HardwareEncoder;
-use crate::engine::hotkeys::HotkeySlot;
+use crate::engine::hotkeys::{HotkeyBinding, HotkeySlot};
 use crate::engine::settings::{Language, ThemeMode};
 use crate::engine::{format_bytes, ClipKind, StatusEvent};
 
@@ -72,6 +72,7 @@ pub struct Strings {
     pub hotkey_save_desc: &'static str,
     pub hotkey_cancelled: &'static str,
     pub hotkey_need_modifier: &'static str,
+    pub hotkey_slot_in_use_desc: &'static str,
     // Generic controls / badges
     pub on: &'static str,
     pub off: &'static str,
@@ -139,6 +140,7 @@ pub const EN: Strings = Strings {
     hotkey_save_desc: "Save buffered gameplay clip",
     hotkey_cancelled: "Hotkey change cancelled",
     hotkey_need_modifier: "Include Ctrl, Alt, Shift, or use F1–F12",
+    hotkey_slot_in_use_desc: "In use by another app — click to rebind",
     on: "On",
     off: "Off",
     badge_rec: "REC",
@@ -204,6 +206,7 @@ pub const ZH_CN: Strings = Strings {
     hotkey_save_desc: "保存当前缓存的游戏片段",
     hotkey_cancelled: "已取消修改快捷键",
     hotkey_need_modifier: "请搭配 Ctrl、Alt、Shift 或使用 F1–F12",
+    hotkey_slot_in_use_desc: "已被其他应用占用 — 点击重新绑定",
     on: "开",
     off: "关",
     badge_rec: "录制",
@@ -309,6 +312,19 @@ impl Strings {
             format!("请按下「{label}」的新快捷键（Esc 取消）")
         } else {
             format!("Press a new hotkey for {label} (Esc to cancel)")
+        }
+    }
+
+    pub fn hotkey_in_use_by_other_app(&self, bindings: &[HotkeyBinding]) -> String {
+        let keys = bindings
+            .iter()
+            .map(|b| b.display_label())
+            .collect::<Vec<_>>()
+            .join(", ");
+        if self.is_zh {
+            format!("快捷键冲突：{keys} 已被其他应用占用")
+        } else {
+            format!("Hotkey conflict: {keys} already in use by another app")
         }
     }
 
@@ -549,6 +565,9 @@ impl Strings {
                     format!("{key} is already bound to {}", conflict_slot.label())
                 }
             }
+            StatusEvent::HotkeyInUseByOtherApp(bindings) => {
+                self.hotkey_in_use_by_other_app(bindings)
+            }
             StatusEvent::HotkeyChanged { slot, binding } => {
                 let key = binding.display_label();
                 if self.is_zh {
@@ -653,5 +672,12 @@ mod tests {
         assert!(zh
             .format_status(&StatusEvent::SaveBannerChanged(false))
             .contains("已关闭"));
+        let alt_z = HotkeyBinding::new(true, false, false, 0x5A);
+        assert!(en
+            .format_status(&StatusEvent::HotkeyInUseByOtherApp(vec![alt_z]))
+            .contains("Alt+Z"));
+        assert!(zh
+            .format_status(&StatusEvent::HotkeyInUseByOtherApp(vec![alt_z]))
+            .contains("其他应用占用"));
     }
 }
