@@ -200,6 +200,7 @@ pub struct EngineSnapshot {
     pub theme_mode: ThemeMode,
     pub language: Language,
     pub show_save_banner: bool,
+    pub suppress_hotkey_conflict_banner: bool,
     pub hotkeys: HotkeyConfig,
     pub detected_encoder: Option<HardwareEncoder>,
     pub recent_clips: Arc<[SavedClip]>,
@@ -415,6 +416,7 @@ pub struct RecorderEngine {
     theme_mode: ThemeMode,
     language: Language,
     show_save_banner: bool,
+    suppress_hotkey_conflict_banner: bool,
     output_dir: Arc<PathBuf>,
     hotkeys: HotkeyConfig,
     is_recording: bool,
@@ -473,6 +475,7 @@ impl RecorderEngine {
             theme_mode: saved.theme_mode,
             language: saved.language,
             show_save_banner: saved.show_save_banner,
+            suppress_hotkey_conflict_banner: saved.suppress_hotkey_conflict_banner,
             output_dir,
             hotkeys: saved.hotkeys,
             is_recording: false,
@@ -556,6 +559,10 @@ impl RecorderEngine {
         self.show_save_banner
     }
 
+    pub fn suppress_hotkey_conflict_banner(&self) -> bool {
+        self.suppress_hotkey_conflict_banner
+    }
+
     pub fn take_saved_events(&self) -> Vec<ClipSavedEvent> {
         self.shared
             .saved_events
@@ -623,6 +630,7 @@ impl RecorderEngine {
             theme_mode: self.theme_mode,
             language: self.language,
             show_save_banner: self.show_save_banner,
+            suppress_hotkey_conflict_banner: self.suppress_hotkey_conflict_banner,
             hotkeys: self.hotkeys.clone(),
             detected_encoder: self.detected_encoder,
             recent_clips,
@@ -907,6 +915,11 @@ impl RecorderEngine {
         self.set_show_save_banner(!self.show_save_banner);
     }
 
+    pub fn set_suppress_hotkey_conflict_banner(&mut self, enabled: bool) {
+        self.suppress_hotkey_conflict_banner = enabled;
+        self.save_settings();
+    }
+
     pub fn set_audio_source(&mut self, source: AudioSource) {
         self.audio_source = source;
         self.audio.set_source(source);
@@ -1121,6 +1134,8 @@ impl RecorderEngine {
 
     pub fn reset_hotkeys(&mut self) -> HotkeyConfig {
         self.hotkeys = HotkeyConfig::default();
+        // Conflicts must surface again after a reset.
+        self.suppress_hotkey_conflict_banner = false;
         self.save_settings();
         self.shared.set_status(StatusEvent::HotkeysReset);
         self.hotkeys.clone()
@@ -1142,6 +1157,7 @@ impl RecorderEngine {
             theme_mode: self.theme_mode,
             language: self.language,
             show_save_banner: self.show_save_banner,
+            suppress_hotkey_conflict_banner: self.suppress_hotkey_conflict_banner,
             output_dir: Some((*self.output_dir).clone()),
             hotkeys: self.hotkeys.clone(),
             cached_encoder: self.detected_encoder,

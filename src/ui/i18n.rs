@@ -76,6 +76,7 @@ pub struct Strings {
     pub hotkey_invalid_title: &'static str,
     pub hotkey_need_modifier: &'static str,
     pub hotkey_slot_in_use_desc: &'static str,
+    pub hotkey_dont_remind_me: &'static str,
     // Generic controls / badges
     pub on: &'static str,
     pub off: &'static str,
@@ -147,6 +148,7 @@ pub const EN: Strings = Strings {
     hotkey_invalid_title: "Invalid hotkey",
     hotkey_need_modifier: "Include Ctrl, Alt, Shift, or use F1–F12.",
     hotkey_slot_in_use_desc: "In use by another app — click to rebind",
+    hotkey_dont_remind_me: "Don't remind me",
     on: "On",
     off: "Off",
     badge_rec: "REC",
@@ -216,6 +218,7 @@ pub const ZH_CN: Strings = Strings {
     hotkey_invalid_title: "快捷键无效",
     hotkey_need_modifier: "请搭配 Ctrl、Alt、Shift 或使用 F1–F12。",
     hotkey_slot_in_use_desc: "已被其他应用占用 — 点击重新绑定",
+    hotkey_dont_remind_me: "不再提醒",
     on: "开",
     off: "关",
     badge_rec: "录制",
@@ -694,5 +697,7 @@ mod tests {
         assert!(zh
             .hotkey_in_app_conflict(alt_z, HotkeySlot::OpenApp)
             .contains("显示 / 隐藏窗口"));
+        assert_eq!(en.hotkey_dont_remind_me, "Don't remind me");
+        assert_eq!(zh.hotkey_dont_remind_me, "不再提醒");
     }
 }

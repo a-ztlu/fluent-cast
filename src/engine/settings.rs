@@ -112,6 +112,7 @@ pub struct AppSettings {
     pub theme_mode: ThemeMode,
     pub language: Language,
     pub show_save_banner: bool,
+    pub suppress_hotkey_conflict_banner: bool,
     pub output_dir: Option<PathBuf>,
     pub hotkeys: HotkeyConfig,
     pub cached_encoder: Option<HardwareEncoder>,
@@ -129,6 +130,7 @@ impl Default for AppSettings {
             theme_mode: ThemeMode::System,
             language: Language::English,
             show_save_banner: true,
+            suppress_hotkey_conflict_banner: false,
             output_dir: None,
             hotkeys: HotkeyConfig::default(),
             cached_encoder: None,
@@ -239,6 +241,7 @@ mod tests {
             theme_mode: ThemeMode::Light,
             language: Language::SimplifiedChinese,
             show_save_banner: false,
+            suppress_hotkey_conflict_banner: true,
             output_dir: Some(PathBuf::from(r"D:\Captures\Fluent Cast")),
             hotkeys: HotkeyConfig {
                 open_app: crate::engine::hotkeys::HotkeyBinding::new(false, true, true, 0x4F),
@@ -282,6 +285,8 @@ mod tests {
         assert_eq!(loaded.theme_mode, ThemeMode::System); // default
         assert_eq!(loaded.language, Language::English); // default
         assert!(loaded.show_save_banner); // default
+        // Missing in older settings files -> `#[serde(default)]` keeps reminders on.
+        assert!(!loaded.suppress_hotkey_conflict_banner);
 
         // Malformed JSON falls back to defaults.
         std::fs::write(&path, "{ not valid json").expect("write invalid json");
@@ -289,6 +294,27 @@ mod tests {
             AppSettings::load_with_default_language(&path, Language::English),
             AppSettings::default()
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn suppress_hotkey_conflict_banner_round_trips_and_defaults_off() {
+        let dir = std::env::temp_dir().join(format!("fluent_cast_settings_hotkey_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let path = dir.join("settings.json");
+
+        // "Don't remind me" survives a restart.
+        let mut settings = AppSettings::default();
+        settings.suppress_hotkey_conflict_banner = true;
+        settings.save_to_path(&path).expect("save settings");
+        assert!(AppSettings::load_from_path(&path).suppress_hotkey_conflict_banner);
+
+        // Clearing it again (Reset defaults) is persisted too.
+        settings.suppress_hotkey_conflict_banner = false;
+        settings.save_to_path(&path).expect("reset flag");
+        assert!(!AppSettings::load_from_path(&path).suppress_hotkey_conflict_banner);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

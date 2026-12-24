@@ -999,6 +999,7 @@ impl FluentCastApp {
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.cancel_listening_hotkey();
                                         this.hotkey_conflict = None;
+                                        this.hotkey_banner_dismissed = false;
                                         let cfg = this.engine.reset_hotkeys();
                                         this.hotkeys.update_config(cfg);
                                         cx.notify();
@@ -1027,7 +1028,8 @@ impl FluentCastApp {
                                 true,
                             )),
                             None if !self.hotkey_failed_slots.is_empty()
-                                && !self.hotkey_banner_dismissed =>
+                                && !self.hotkey_banner_dismissed
+                                && !snap.suppress_hotkey_conflict_banner =>
                             {
                                 let failed_bindings: Vec<_> = self
                                     .hotkey_failed_slots

@@ -143,6 +143,7 @@ impl FluentCastApp {
 
         let show_hotkey_infobar = self.shows_main_hotkey_infobar();
         let infobar_settings_entity = cx.entity().downgrade();
+        let infobar_dont_remind_entity = cx.entity().downgrade();
         let infobar_close_entity = cx.entity().downgrade();
 
         div()
@@ -191,6 +192,24 @@ impl FluentCastApp {
                                                                 this.page_anim_seq = this
                                                                     .page_anim_seq
                                                                     .wrapping_add(1);
+                                                                this.sync_window_size(window);
+                                                                cx.notify();
+                                                            },
+                                                        );
+                                                    },
+                                                )
+                                                // Persists across restarts; 'Reset defaults' in Settings re-enables it
+                                                .action(
+                                                    "main-hotkey-infobar-dont-remind",
+                                                    s.hotkey_dont_remind_me,
+                                                    move |_, window, cx| {
+                                                        let _ = infobar_dont_remind_entity.update(
+                                                            cx,
+                                                            |this, cx| {
+                                                                this.engine
+                                                                    .set_suppress_hotkey_conflict_banner(
+                                                                        true,
+                                                                    );
                                                                 this.sync_window_size(window);
                                                                 cx.notify();
                                                             },

@@ -3,8 +3,8 @@
 //! clean and avoids passing entity contexts into stateless visual controls.
 
 use gpui::{
-    div, prelude::*, px, relative, AnyElement, App, ClickEvent, ElementId, FontWeight,
-    IntoElement, SharedString, Window,
+    div, prelude::*, px, relative, AnyElement, App, ClickEvent, Div, ElementId, FontWeight,
+    IntoElement, SharedString, Stateful, Window,
 };
 
 use super::i18n::Strings;
@@ -347,13 +347,15 @@ impl RenderOnce for AudioMeterRow {
 }
 
 /// WinUI 3 / Fluent Design 2 Critical `InfoBar` with circular error icon,
-/// bold title, wrapping message, optional outlined action button, and close button.
+/// bold title, wrapping message, optional outlined action buttons, and close button.
+/// A single action sits right of the text; two or more stack on their own row
+/// below the message so neither the text nor the buttons get cramped.
 #[derive(IntoElement)]
 pub struct InfoBar {
     title: &'static str,
     message: SharedString,
     theme: FluentTheme,
-    action: Option<(ElementId, &'static str, ClickHandler)>,
+    actions: Vec<(ElementId, &'static str, ClickHandler)>,
     on_close: Option<(ElementId, ClickHandler)>,
 }
 
@@ -367,18 +369,19 @@ impl InfoBar {
             title,
             message: message.into(),
             theme,
-            action: None,
+            actions: Vec::new(),
             on_close: None,
         }
     }
 
+    /// Appends an outlined action button; call repeatedly to add more.
     pub fn action(
         mut self,
         id: impl Into<ElementId>,
         label: &'static str,
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
-        self.action = Some((id.into(), label, Box::new(handler)));
+        self.actions.push((id.into(), label, Box::new(handler)));
         self
     }
 
@@ -431,6 +434,36 @@ impl RenderOnce for InfoBar {
             t.text_primary
         };
 
+        let action_button =
+            |id: ElementId, label: &'static str, handler: ClickHandler| -> Stateful<Div> {
+                div()
+                    .id(id)
+                    .cursor_pointer()
+                    .flex_shrink_0()
+                    .h(px(28.0))
+                    .px_2p5()
+                    .rounded_sm()
+                    .bg(btn_bg)
+                    .border_1()
+                    .border_color(btn_border)
+                    .hover(move |s| s.bg(btn_bg_hover))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(t.text_primary)
+                    .whitespace_nowrap()
+                    .child(label)
+                    .on_click(move |event, window, cx| handler(event, window, cx))
+            };
+
+        // A lone action sits right of the text; 2+ stack below the message so
+        // neither the wrapping text nor the buttons get cramped in a narrow window.
+        let mut actions = self.actions.into_iter();
+        let inline_action = if actions.len() == 1 { actions.next() } else { None };
+        let stacked_actions: Vec<_> = actions.collect();
+
         div()
             .w_full()
             .px_3()
@@ -475,32 +508,22 @@ impl RenderOnce for InfoBar {
                             .text_xs()
                             .text_color(msg_color)
                             .child(self.message),
-                    ),
+                    )
+                    // 2+ actions sit on their own row aligned with the message text
+                    .when(!stacked_actions.is_empty(), |el| {
+                        el.child(
+                            stacked_actions.into_iter().fold(
+                                div().flex().flex_row().gap_2().mt_1p5(),
+                                |row, (id, label, handler)| {
+                                    row.child(action_button(id, label, handler))
+                                },
+                            ),
+                        )
+                    }),
             )
-            // Optional right-aligned outlined action button
-            .when_some(self.action, |el, (id, label, handler)| {
-                el.child(
-                    div()
-                        .id(id)
-                        .cursor_pointer()
-                        .flex_shrink_0()
-                        .h(px(28.0))
-                        .px_2p5()
-                        .rounded_sm()
-                        .bg(btn_bg)
-                        .border_1()
-                        .border_color(btn_border)
-                        .hover(move |s| s.bg(btn_bg_hover))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(t.text_primary)
-                        .whitespace_nowrap()
-                        .child(label)
-                        .on_click(move |event, window, cx| handler(event, window, cx)),
-                )
+            // A single action stays right-aligned next to the text
+            .when_some(inline_action, |el, (id, label, handler)| {
+                el.child(action_button(id, label, handler))
             })
             // Dismiss close button
             .when_some(self.on_close, |el, (id, handler)| {
