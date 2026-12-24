@@ -537,8 +537,8 @@ impl RenderOnce for AudioMeterRow {
 
 /// WinUI 3 / Fluent Design 2 Critical `InfoBar` with circular error icon,
 /// bold title, wrapping message, optional outlined action buttons, and close button.
-/// A single action sits right of the text; two or more stack on their own row
-/// below the message so neither the text nor the buttons get cramped.
+/// Actions keep their place whatever the text does: they sit between the text
+/// and the close button, a single one in that row, two or more stacked in it.
 #[derive(IntoElement)]
 pub struct InfoBar {
     title: &'static str,
@@ -546,6 +546,24 @@ pub struct InfoBar {
     theme: FluentTheme,
     actions: Vec<(ElementId, &'static str, ClickHandler)>,
     on_close: Option<(ElementId, ClickHandler)>,
+}
+
+/// Where an `InfoBar` puts its action buttons relative to the text.
+#[derive(Debug, PartialEq)]
+enum InfoBarActionLayout {
+    /// None, or one that sits in the row beside the text.
+    Inline,
+    /// Several, stacked in a column between the text and the close button. Side
+    /// by side they would leave the message too little width in the 372px window.
+    Stacked,
+}
+
+fn info_bar_action_layout(action_count: usize) -> InfoBarActionLayout {
+    if action_count <= 1 {
+        InfoBarActionLayout::Inline
+    } else {
+        InfoBarActionLayout::Stacked
+    }
 }
 
 impl InfoBar {
@@ -647,11 +665,31 @@ impl RenderOnce for InfoBar {
                     .on_click(move |event, window, cx| handler(event, window, cx))
             };
 
-        // A lone action sits right of the text; 2+ stack below the message so
-        // neither the wrapping text nor the buttons get cramped in a narrow window.
+        let close_button =
+            |id: ElementId, handler: ClickHandler| -> Stateful<Div> {
+                div()
+                    .id(id)
+                    .cursor_pointer()
+                    .flex_shrink_0()
+                    .size(px(26.0))
+                    .rounded_sm()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .hover(|s| s.bg(t.subtle_hover))
+                    .child(fluent_icon(ICON_WIN_CLOSE, 10.0, t.text_primary))
+                    .on_click(move |event, window, cx| handler(event, window, cx))
+            };
+
+        // The text wraps on its own and never moves the buttons: they always sit
+        // between it and the close button. One (or none) simply joins that row;
+        // several stack there, because side by side they would starve the text.
         let mut actions = self.actions.into_iter();
-        let inline_action = if actions.len() == 1 { actions.next() } else { None };
-        let stacked_actions: Vec<_> = actions.collect();
+        let (inline_action, stacked_actions): (Option<_>, Vec<_>) =
+            match info_bar_action_layout(actions.len()) {
+                InfoBarActionLayout::Inline => (actions.next(), Vec::new()),
+                InfoBarActionLayout::Stacked => (None, actions.collect()),
+            };
 
         div()
             .w_full()
@@ -697,39 +735,31 @@ impl RenderOnce for InfoBar {
                             .text_xs()
                             .text_color(msg_color)
                             .child(self.message),
-                    )
-                    // 2+ actions sit on their own row aligned with the message text
-                    .when(!stacked_actions.is_empty(), |el| {
-                        el.child(
-                            stacked_actions.into_iter().fold(
-                                div().flex().flex_row().gap_2().mt_1p5(),
-                                |row, (id, label, handler)| {
-                                    row.child(action_button(id, label, handler))
-                                },
-                            ),
-                        )
-                    }),
+                    ),
             )
-            // A single action stays right-aligned next to the text
+            // Several actions stack in a column between the text and the close button
+            .when(!stacked_actions.is_empty(), |el| {
+                el.child(
+                    div()
+                        .flex_shrink_0()
+                        .flex()
+                        .flex_col()
+                        .items_stretch()
+                        .gap_1p5()
+                        .children(
+                            stacked_actions
+                                .into_iter()
+                                .map(|(id, label, handler)| action_button(id, label, handler)),
+                        ),
+                )
+            })
+            // A single action joins the row as it is
             .when_some(inline_action, |el, (id, label, handler)| {
                 el.child(action_button(id, label, handler))
             })
             // Dismiss close button
             .when_some(self.on_close, |el, (id, handler)| {
-                el.child(
-                    div()
-                        .id(id)
-                        .cursor_pointer()
-                        .flex_shrink_0()
-                        .size(px(26.0))
-                        .rounded_sm()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .hover(|s| s.bg(t.subtle_hover))
-                        .child(fluent_icon(ICON_WIN_CLOSE, 10.0, t.text_primary))
-                        .on_click(move |event, window, cx| handler(event, window, cx)),
-                )
+                el.child(close_button(id, handler))
             })
     }
 }
@@ -764,5 +794,13 @@ mod tests {
         assert!(!overflows(80.0, 80.0));
         assert!(!overflows(79.5, 80.0));
         assert!(overflows(80.5, 80.0));
+    }
+
+    #[test]
+    fn infobar_stacks_only_when_several_actions_would_crowd_the_text() {
+        assert_eq!(info_bar_action_layout(0), InfoBarActionLayout::Inline);
+        assert_eq!(info_bar_action_layout(1), InfoBarActionLayout::Inline);
+        assert_eq!(info_bar_action_layout(2), InfoBarActionLayout::Stacked);
+        assert_eq!(info_bar_action_layout(3), InfoBarActionLayout::Stacked);
     }
 }

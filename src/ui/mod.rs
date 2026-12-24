@@ -54,10 +54,12 @@ pub(super) const REPLAY_STOPS: [u64; 5] = [15, 20, 30, 60, 120];
 
 const WINDOW_WIDTH: f32 = 372.0;
 const INITIAL_WINDOW_HEIGHT: f32 = 470.0;
-// Vertical space the hotkey conflict InfoBar takes on the Main page: two text
-// rows (19px each) plus the action button row (28px), padding/border (22px),
-// and the 12px gap to the hero tiles below it.
-const HOTKEY_INFOBAR_EXTRA: f32 = 129.0;
+// Vertical space the hotkey conflict InfoBar takes on the Main page: its text
+// block (title plus a three-line message, about 80px) or its two stacked action
+// buttons (62px), padding/border (22px), and the 12px gap to the hero tiles.
+// Sized for the longest default-hotkey message (English); a shorter message
+// simply leaves a little slack.
+const HOTKEY_INFOBAR_EXTRA: f32 = 114.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Page {
@@ -1224,8 +1226,8 @@ mod tests {
         assert_eq!(visible_recent_clip_slots(599.0, false, true), 2);
         assert_eq!(visible_recent_clip_slots(647.0, true, true), 2);
         // A second row only appears once it fits entirely below the InfoBar.
-        assert_eq!(visible_recent_clip_slots(740.0, false, true), 2);
-        assert_eq!(visible_recent_clip_slots(741.0, false, true), 4);
+        assert_eq!(visible_recent_clip_slots(725.0, false, true), 2);
+        assert_eq!(visible_recent_clip_slots(726.0, false, true), 4);
     }
 
     #[test]
@@ -1246,10 +1248,10 @@ mod tests {
         assert!(!should_auto_expand_recent_clips(430.0, 324.0, 430.0));
         assert!(should_auto_expand_recent_clips(372.0, 372.0, 518.0));
 
-        // Same for the taller multi-row hotkey InfoBar (453 collapsed, 501 with replay armed).
-        assert!(!should_auto_expand_recent_clips(453.0, 324.0, 453.0));
-        assert!(!should_auto_expand_recent_clips(501.0, 453.0, 501.0));
-        assert!(should_auto_expand_recent_clips(453.0, 453.0, 599.0));
+        // Same for the taller multi-row hotkey InfoBar (438 collapsed, 486 with replay armed).
+        assert!(!should_auto_expand_recent_clips(438.0, 324.0, 438.0));
+        assert!(!should_auto_expand_recent_clips(486.0, 438.0, 486.0));
+        assert!(should_auto_expand_recent_clips(438.0, 438.0, 584.0));
     }
 
     #[test]
@@ -1267,7 +1269,7 @@ mod tests {
         assert!(should_auto_expand_recent_clips(324.0, 324.0, 470.0));
 
         // Growth (InfoBar / replay bar) keeps tracking the target in lockstep.
-        assert_eq!(observed_height_after_resize(324.0, 453.0), 453.0);
+        assert_eq!(observed_height_after_resize(324.0, 438.0), 438.0);
     }
 
     #[test]
