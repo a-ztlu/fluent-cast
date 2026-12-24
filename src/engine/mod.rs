@@ -646,12 +646,20 @@ impl RecorderEngine {
         }
     }
 
-    pub fn toggle_recording(&mut self) {
+    /// Toggles regular recording. Returns `true` only when a new recording was
+    /// started successfully; stopping or a failed start returns `false`.
+    pub fn toggle_recording(&mut self) -> bool {
         if self.is_recording {
             self.stop_recording();
-        } else if let Err(err) = self.start_recording() {
-            self.shared
-                .set_status(StatusEvent::RecordingStartFailed(err.to_string()));
+            return false;
+        }
+        match self.start_recording() {
+            Ok(()) => true,
+            Err(err) => {
+                self.shared
+                    .set_status(StatusEvent::RecordingStartFailed(err.to_string()));
+                false
+            }
         }
     }
 

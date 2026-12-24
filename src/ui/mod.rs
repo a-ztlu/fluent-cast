@@ -15,6 +15,7 @@ mod titlebar;
 
 pub use icons::EmbeddedAssets;
 
+use banner::should_show_recording_banner;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::os::windows::process::CommandExt;
@@ -306,7 +307,16 @@ impl FluentCastApp {
                                 app.engine.toggle_replay();
                                 needs_resize = true;
                             }
-                            HotkeyAction::ToggleRecording => app.engine.toggle_recording(),
+                            HotkeyAction::ToggleRecording => {
+                                let started = app.engine.toggle_recording();
+                                if should_show_recording_banner(
+                                    started,
+                                    app.engine.show_save_banner(),
+                                    app.is_running_in_background(),
+                                ) {
+                                    app.show_recording_banner(app.last_window_appearance, cx);
+                                }
+                            }
                             HotkeyAction::SaveReplay => app.engine.save_replay(),
                         }
                     }

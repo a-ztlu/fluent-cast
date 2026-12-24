@@ -1,6 +1,7 @@
-//! Non-activating top-left screen overlay banner shown when a Recording or
-//! Instant Replay finishes saving while Fluent Cast is running in the
-//! background. Uses an unowned `WindowKind::PopUp` with Win32 `WS_EX_TOPMOST`,
+//! Non-activating top-left screen overlay banner shown while Fluent Cast is
+//! running in the background: when a Recording or Instant Replay finishes
+//! saving, and when a regular recording is started from the global hotkey.
+//! Uses an unowned `WindowKind::PopUp` with Win32 `WS_EX_TOPMOST`,
 //! `WS_EX_NOACTIVATE`, `WS_EX_TOOLWINDOW`, and `WS_EX_TRANSPARENT` so it floats
 //! above games and apps without stealing focus or intercepting clicks.
 
@@ -9,7 +10,7 @@ use std::time::Duration;
 
 use gpui::{
     div, ease_out_quint, point, prelude::*, px, rgba, size, Animation, AnimationExt as _, App,
-    Bounds, Context, FontWeight, Pixels, SharedString, Window, WindowAppearance,
+    Bounds, Context, FontWeight, Pixels, Rgba, SharedString, Window, WindowAppearance,
     WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -28,11 +29,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_EX_TRANSPARENT,
 };
 
+use crate::engine::hotkeys::HotkeyBinding;
 use crate::engine::settings::Language;
-use crate::engine::{format_bytes, ClipKind, ClipSavedEvent};
+use crate::engine::{format_bytes, ClipKind, ClipSavedEvent, EngineSnapshot};
 
 use super::i18n::Strings;
-use super::icons::{fluent_icon, ICON_SAVE, ICON_VIDEO_CLIP};
+use super::icons::{fluent_icon, ICON_RECORD, ICON_SAVE, ICON_VIDEO_CLIP};
 use super::theme::FluentTheme;
 use super::{ui_font, FluentCastApp};
 
@@ -195,9 +197,81 @@ fn configure_banner_window(
     }
 }
 
-struct SaveBannerView {
+/// What an overlay banner announces. Picks its accent color and badge icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BannerKind {
+    /// A finished clip was saved.
+    Saved(ClipKind),
+    /// Regular recording just started from the global hotkey.
+    RecordingStarted,
+}
+
+impl BannerKind {
+    fn accent(self, theme: FluentTheme) -> Rgba {
+        match self {
+            BannerKind::Saved(ClipKind::Replay) => theme.accent,
+            BannerKind::Saved(ClipKind::Recording) => theme.success,
+            BannerKind::RecordingStarted => theme.critical,
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            BannerKind::Saved(ClipKind::Replay) => ICON_SAVE,
+            BannerKind::Saved(ClipKind::Recording) => ICON_VIDEO_CLIP,
+            BannerKind::RecordingStarted => ICON_RECORD,
+        }
+    }
+}
+
+/// Resolved text and style of an overlay banner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BannerSpec {
+    kind: BannerKind,
+    title: &'static str,
+    subtitle: String,
+}
+
+fn saved_banner_spec(s: &Strings, event: &ClipSavedEvent) -> BannerSpec {
+    BannerSpec {
+        kind: BannerKind::Saved(event.kind),
+        title: s.banner_saved_title(event.kind),
+        subtitle: format!("{} • {}", event.filename, format_bytes(event.size_bytes)),
+    }
+}
+
+/// Recording-start banner: title plus the global hotkey that stops the recording again.
+fn recording_started_spec(s: &Strings, stop_hotkey: HotkeyBinding) -> BannerSpec {
+    BannerSpec {
+        kind: BannerKind::RecordingStarted,
+        title: s.banner_recording_started,
+        subtitle: s.banner_recording_started_subtitle(&stop_hotkey.display_label()),
+    }
+}
+
+/// Whether the recording-start banner is shown after the global hotkey toggled
+/// regular recording: only for a successful start (never a stop or a failed
+/// start), only while the main window is in the background, and only when the
+/// shared overlay banner setting is enabled.
+pub(super) fn should_show_recording_banner(
+    started: bool,
+    banner_enabled: bool,
+    in_background: bool,
+) -> bool {
+    started && banner_enabled && in_background
+}
+
+/// Handle of the monitor selected for capture, if it is known.
+fn selected_monitor_hmonitor(snap: &EngineSnapshot) -> Option<isize> {
+    snap.monitors
+        .get(snap.monitor_index)
+        .map(|m| m.hmonitor)
+        .filter(|&h| h != 0)
+}
+
+struct BannerView {
     seq: u64,
-    kind: ClipKind,
+    kind: BannerKind,
     title: &'static str,
     subtitle: SharedString,
     theme: FluentTheme,
@@ -205,7 +279,7 @@ struct SaveBannerView {
     dismissing: bool,
 }
 
-impl SaveBannerView {
+impl BannerView {
     fn start_dismiss(&mut self, cx: &mut Context<Self>) {
         if !self.dismissing {
             self.dismissing = true;
@@ -214,17 +288,11 @@ impl SaveBannerView {
     }
 }
 
-impl Render for SaveBannerView {
+impl Render for BannerView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.theme;
-        let accent = match self.kind {
-            ClipKind::Replay => t.accent,
-            ClipKind::Recording => t.success,
-        };
-        let icon_path = match self.kind {
-            ClipKind::Replay => ICON_SAVE,
-            ClipKind::Recording => ICON_VIDEO_CLIP,
-        };
+        let accent = self.kind.accent(t);
+        let icon_path = self.kind.icon();
         let icon_bg = if t.is_dark {
             rgba(0xFFFFFF12)
         } else {
@@ -262,7 +330,7 @@ impl Render for SaveBannerView {
                     .justify_center()
                     .child(fluent_icon(icon_path, 24.0, accent)),
             )
-            // Title + clip filename & size
+            // Title + clip filename & size, or the hotkey that stops recording
             .child(
                 div()
                     .flex_1()
@@ -290,14 +358,14 @@ impl Render for SaveBannerView {
 
         if self.dismissing {
             card.with_animation(
-                SharedString::from(format!("save-banner-exit-{}", self.seq)),
+                SharedString::from(format!("banner-exit-{}", self.seq)),
                 Animation::new(BANNER_EXIT_DURATION).with_easing(ease_out_quint()),
                 |el, d| el.opacity(1.0 - d).ml(px(-14.0 * d)),
             )
             .into_any_element()
         } else {
             card.with_animation(
-                SharedString::from(format!("save-banner-enter-{}", self.seq)),
+                SharedString::from(format!("banner-enter-{}", self.seq)),
                 Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()),
                 |el, d| el.opacity(d).ml(px((1.0 - d) * -18.0)),
             )
@@ -351,25 +419,46 @@ impl FluentCastApp {
         appearance: WindowAppearance,
         cx: &mut Context<Self>,
     ) {
+        let snap = self.engine.snapshot();
+        let target_hmonitor = event.hmonitor.or_else(|| selected_monitor_hmonitor(&snap));
+        let spec = saved_banner_spec(Strings::for_language(snap.language), &event);
+        self.show_overlay_banner(spec, target_hmonitor, &snap, appearance, cx);
+    }
+
+    pub(super) fn show_recording_banner(
+        &mut self,
+        appearance: WindowAppearance,
+        cx: &mut Context<Self>,
+    ) {
+        let snap = self.engine.snapshot();
+        let spec = recording_started_spec(
+            Strings::for_language(snap.language),
+            snap.hotkeys.toggle_recording,
+        );
+        let target_hmonitor = selected_monitor_hmonitor(&snap);
+        self.show_overlay_banner(spec, target_hmonitor, &snap, appearance, cx);
+    }
+
+    /// Opens `spec` as the single overlay banner, replacing any banner already on screen.
+    fn show_overlay_banner(
+        &mut self,
+        spec: BannerSpec,
+        target_hmonitor: Option<isize>,
+        snap: &EngineSnapshot,
+        appearance: WindowAppearance,
+        cx: &mut Context<Self>,
+    ) {
         self.close_banner(cx);
 
-        let snap = self.engine.snapshot();
-        let language = snap.language;
         let theme = FluentTheme::resolve(snap.theme_mode, appearance);
-        let s = Strings::for_language(language);
-        let title = s.banner_saved_title(event.kind);
-        let subtitle = SharedString::from(format!(
-            "{} • {}",
-            event.filename,
-            format_bytes(event.size_bytes)
-        ));
+        let language = snap.language;
+        let BannerSpec {
+            kind,
+            title,
+            subtitle,
+        } = spec;
+        let subtitle = SharedString::from(subtitle);
 
-        let target_hmonitor = event.hmonitor.or_else(|| {
-            snap.monitors
-                .get(snap.monitor_index)
-                .map(|m| m.hmonitor)
-                .filter(|&h| h != 0)
-        });
         let displays = cx.displays();
         let display = target_hmonitor
             .and_then(|hm| {
@@ -391,7 +480,6 @@ impl FluentCastApp {
         let width = estimate_banner_width(title, &subtitle);
         let banner_bounds = compute_banner_bounds(display_bounds, width, BANNER_HEIGHT_PX);
         let seq = self.banner_seq;
-        let kind = event.kind;
 
         let open_rx = cx.open_window(
             WindowOptions {
@@ -415,7 +503,7 @@ impl FluentCastApp {
                     BANNER_HEIGHT_PX,
                     theme.is_dark,
                 );
-                cx.new(|_| SaveBannerView {
+                cx.new(|_| BannerView {
                     seq,
                     kind,
                     title,
@@ -477,6 +565,7 @@ impl FluentCastApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::i18n::{EN, ZH_CN};
 
     #[test]
     fn banner_bounds_anchor_top_left_with_margin_and_clamp() {
@@ -516,5 +605,68 @@ mod tests {
             compute_physical_banner_rect(1920, 48, 3840, 1080, 360.0, BANNER_HEIGHT_PX, 1.25),
             (1945, 73, 450, 100)
         );
+    }
+
+    #[test]
+    fn recording_start_banner_only_for_background_hotkey_starts() {
+        assert!(should_show_recording_banner(true, true, true));
+        // Stopping or a failed start, a disabled banner setting, or a foreground window: no banner.
+        assert!(!should_show_recording_banner(false, true, true));
+        assert!(!should_show_recording_banner(true, false, true));
+        assert!(!should_show_recording_banner(true, true, false));
+        assert!(!should_show_recording_banner(false, false, false));
+    }
+
+    #[test]
+    fn saved_banner_spec_keeps_filename_size_and_clip_style() {
+        let t = FluentTheme::dark();
+        let event = ClipSavedEvent {
+            kind: ClipKind::Replay,
+            filename: "replay_20261221_154917.mp4".into(),
+            path: Default::default(),
+            size_bytes: 128_000_000,
+            hmonitor: Some(0),
+        };
+        let spec = saved_banner_spec(&EN, &event);
+        assert_eq!(spec.kind, BannerKind::Saved(ClipKind::Replay));
+        assert_eq!(spec.title, "Replay saved");
+        assert_eq!(spec.subtitle, "replay_20261221_154917.mp4 • 122.1 MB");
+
+        assert!(BannerKind::Saved(ClipKind::Replay).accent(t) == t.accent);
+        assert_eq!(BannerKind::Saved(ClipKind::Replay).icon(), ICON_SAVE);
+        assert!(BannerKind::Saved(ClipKind::Recording).accent(t) == t.success);
+        assert_eq!(
+            BannerKind::Saved(ClipKind::Recording).icon(),
+            ICON_VIDEO_CLIP
+        );
+    }
+
+    #[test]
+    fn recording_start_banner_uses_record_style_and_stop_hint() {
+        let t = FluentTheme::dark();
+        let started = BannerKind::RecordingStarted;
+        assert!(started.accent(t) == t.critical);
+        assert!(started.accent(t) != t.accent);
+        assert_eq!(started.icon(), ICON_RECORD);
+
+        let alt_f9 = HotkeyBinding::new(true, false, false, 0x78);
+        let en = recording_started_spec(&EN, alt_f9);
+        assert_eq!(en.kind, started);
+        assert_eq!(en.title, "Recording started");
+        assert_eq!(en.subtitle, "Press Alt+F9 to stop");
+
+        let zh = recording_started_spec(&ZH_CN, alt_f9);
+        assert_eq!(zh.kind, started);
+        assert_eq!(zh.title, "录制已开始");
+        assert_eq!(zh.subtitle, "按 Alt+F9 停止录制");
+
+        // Both languages fit the save banner's 80px-tall card and width clamp.
+        for spec in [&en, &zh] {
+            let width = estimate_banner_width(spec.title, &spec.subtitle);
+            assert!((BANNER_MIN_WIDTH_PX..=BANNER_MAX_WIDTH_PX).contains(&width));
+            let b = compute_banner_bounds(None, width, BANNER_HEIGHT_PX);
+            assert!((f32::from(b.size.width) - width).abs() < 0.01);
+            assert!((f32::from(b.size.height) - BANNER_HEIGHT_PX).abs() < 0.01);
+        }
     }
 }

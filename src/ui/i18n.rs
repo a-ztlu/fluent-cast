@@ -56,6 +56,7 @@ pub struct Strings {
     pub save_banner_desc: &'static str,
     pub banner_replay_saved: &'static str,
     pub banner_recording_saved: &'static str,
+    pub banner_recording_started: &'static str,
     pub hardware_encoder: &'static str,
     pub hardware_encoder_desc: &'static str,
     pub output_folder: &'static str,
@@ -129,6 +130,7 @@ pub const EN: Strings = Strings {
     save_banner_desc: "Show top-left banner when saved in background",
     banner_replay_saved: "Replay saved",
     banner_recording_saved: "Recording saved",
+    banner_recording_started: "Recording started",
     hardware_encoder: "Hardware Encoder",
     hardware_encoder_desc: "Auto-detected low-latency H.264",
     output_folder: "Output Folder",
@@ -199,6 +201,7 @@ pub const ZH_CN: Strings = Strings {
     save_banner_desc: "后台保存完成时在屏幕左上角显示提示",
     banner_replay_saved: "回放已保存",
     banner_recording_saved: "录制已保存",
+    banner_recording_started: "录制已开始",
     hardware_encoder: "硬件编码器",
     hardware_encoder_desc: "自动检测的低延迟 H.264",
     output_folder: "保存目录",
@@ -253,6 +256,15 @@ impl Strings {
         match kind {
             ClipKind::Recording => self.banner_recording_saved,
             ClipKind::Replay => self.banner_replay_saved,
+        }
+    }
+
+    /// Subtitle of the recording-start banner: the hotkey that stops recording again.
+    pub fn banner_recording_started_subtitle(&self, hotkey: &str) -> String {
+        if self.is_zh {
+            format!("按 {hotkey} 停止录制")
+        } else {
+            format!("Press {hotkey} to stop")
         }
     }
 
@@ -650,6 +662,16 @@ mod tests {
         assert_eq!(en.banner_saved_title(ClipKind::Recording), "Recording saved");
         assert_eq!(zh.banner_saved_title(ClipKind::Replay), "回放已保存");
         assert_eq!(zh.banner_saved_title(ClipKind::Recording), "录制已保存");
+        assert_eq!(en.banner_recording_started, "Recording started");
+        assert_eq!(zh.banner_recording_started, "录制已开始");
+        assert_eq!(
+            en.banner_recording_started_subtitle("Alt+F9"),
+            "Press Alt+F9 to stop"
+        );
+        assert_eq!(
+            zh.banner_recording_started_subtitle("Alt+F9"),
+            "按 Alt+F9 停止录制"
+        );
         assert_eq!(en.instant_replay, "Instant Replay");
         assert_eq!(zh.instant_replay, "即时回放");
         assert_eq!(en.record_tile_desc, "Start recording screen");
