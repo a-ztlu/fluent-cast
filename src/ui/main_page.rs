@@ -14,16 +14,19 @@ use gpui::{
 
 use crate::engine::{format_bytes, format_duration, ClipKind, EngineSnapshot, StatusEvent};
 
+use super::components::InfoBar;
 use super::i18n::Strings;
 use super::icons::{
     color_svg_icon, fluent_icon, ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_CHEVRON_UP,
-    ICON_FOLDER, ICON_MIC, ICON_RECORD_GLOW, ICON_RECORD_STOP, ICON_REPLAY_GLOW, ICON_SAVE,
-    ICON_SETTINGS, ICON_SPEAKER, ICON_VIDEO_CLIP,
+    ICON_DESKTOP, ICON_FOLDER, ICON_MIC, ICON_RECORD_GLOW, ICON_RECORD_STOP, ICON_REPLAY_GLOW,
+    ICON_SAVE, ICON_SETTINGS, ICON_SPEAKER, ICON_VIDEO_CLIP,
 };
+use super::settings_page::display_dropdown_items;
 use super::theme::FluentTheme;
 use super::{
     open_file_default_app, open_folder_in_explorer, paint_ring, reveal_in_explorer,
-    rounded_rect_progress_points, smoothstep, visible_recent_clip_slots, FluentCastApp, Page,
+    rounded_rect_progress_points, smoothstep, visible_recent_clip_slots, FluentCastApp,
+    OpenDropdown, Page,
 };
 
 fn render_idle_tile_subtitle(
@@ -138,12 +141,16 @@ impl FluentCastApp {
             t.text_tertiary
         };
 
+        let show_hotkey_infobar = self.shows_main_hotkey_infobar();
+        let infobar_settings_entity = cx.entity().downgrade();
+        let infobar_close_entity = cx.entity().downgrade();
+
         div()
             .flex_1()
             .w_full()
             .flex()
             .flex_col()
-            // Top padded content column (hero tiles, contextual save bar, recent clips, optional info)
+            // Top padded content column (optional hotkey InfoBar, hero tiles, contextual save bar, recent clips)
             .child(
                 div()
                     .flex_1()
@@ -160,6 +167,61 @@ impl FluentCastApp {
                             .flex()
                             .flex_col()
                             .gap_3()
+                            // WinUI 3 Critical InfoBar when an OS hotkey registration fails
+                            .when(show_hotkey_infobar, |el| {
+                                let failed_bindings: Vec<_> = self
+                                    .hotkey_failed_slots
+                                    .iter()
+                                    .map(|&slot| snap.hotkeys.get(slot))
+                                    .collect();
+                                let msg = s.hotkey_in_use_by_other_app(&failed_bindings);
+                                el.child(
+                                    div()
+                                        .child(
+                                            InfoBar::critical(s.hotkey_conflict_title, msg, t)
+                                                .action(
+                                                    "main-hotkey-infobar-settings",
+                                                    s.settings,
+                                                    move |_, window, cx| {
+                                                        let _ = infobar_settings_entity.update(
+                                                            cx,
+                                                            |this, cx| {
+                                                                this.close_dropdown(cx);
+                                                                this.page = Page::Settings;
+                                                                this.page_anim_seq = this
+                                                                    .page_anim_seq
+                                                                    .wrapping_add(1);
+                                                                this.sync_window_size(window);
+                                                                cx.notify();
+                                                            },
+                                                        );
+                                                    },
+                                                )
+                                                .on_close(
+                                                    "main-hotkey-infobar-close",
+                                                    move |_, window, cx| {
+                                                        let _ = infobar_close_entity.update(
+                                                            cx,
+                                                            |this, cx| {
+                                                                this.hotkey_banner_dismissed = true;
+                                                                this.sync_window_size(window);
+                                                                cx.notify();
+                                                            },
+                                                        );
+                                                    },
+                                                ),
+                                        )
+                                        .with_animation(
+                                            SharedString::from(format!(
+                                                "main-hotkey-infobar-{}",
+                                                self.hotkey_infobar_anim_seq
+                                            )),
+                                            Animation::new(Duration::from_millis(240))
+                                                .with_easing(ease_out_quint()),
+                                            |el, d| el.opacity(d).mt(px((1.0 - d) * -8.0)),
+                                        ),
+                                )
+                            })
                             // Two large hero mode tiles
                             .child(
                                 div()
@@ -665,8 +727,11 @@ impl FluentCastApp {
                                                 }
                                             })
                                         } else {
-                                            let max_visible =
-                                                visible_recent_clip_slots(viewport_height, armed);
+                                            let max_visible = visible_recent_clip_slots(
+                                                viewport_height,
+                                                armed,
+                                                show_hotkey_infobar,
+                                            );
                                             let visible_clips: Vec<_> =
                                                 snap.recent_clips.iter().take(max_visible).collect();
                                             let mut rows = Vec::new();
@@ -994,25 +1059,85 @@ impl FluentCastApp {
                             .flex_row()
                             .items_center()
                             .gap_1()
-                            .child(
+                            .child({
+                                let is_monitor_open =
+                                    self.open_dropdown == Some(OpenDropdown::MainDisplay);
+                                let monitor_num = snap
+                                    .monitors
+                                    .get(snap.monitor_index)
+                                    .map(|m| m.index)
+                                    .unwrap_or(1);
+                                let display_items = display_dropdown_items(snap, s);
+                                let monitor_anchors = self.dropdown_anchors.clone();
+                                let monitor_entity = cx.entity().downgrade();
+
                                 div()
-                                    .id("btn-open-settings")
-                                    .cursor_pointer()
-                                    .size(px(28.0))
-                                    .rounded_md()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .hover(|s| s.bg(t.subtle_hover))
-                                    .child(fluent_icon(ICON_SETTINGS, 15.0, t.text_primary))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.page = Page::Settings;
-                                        this.page_anim_seq = this.page_anim_seq.wrapping_add(1);
-                                        this.sync_window_size(window);
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(div().w(px(1.0)).h(px(14.0)).mx_1().bg(t.divider))
+                                    .relative()
+                                    .child(
+                                        div().absolute().inset_0().child(
+                                            canvas(
+                                                move |bounds, _, _| {
+                                                    monitor_anchors.borrow_mut()
+                                                        [OpenDropdown::MainDisplay.index()] =
+                                                        Some(bounds);
+                                                },
+                                                |_, _, _, _| {},
+                                            )
+                                            .size_full(),
+                                        ),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("btn-footer-monitor")
+                                            .cursor_pointer()
+                                            .h(px(28.0))
+                                            .px_1p5()
+                                            .rounded_md()
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .justify_center()
+                                            .gap_1()
+                                            .when(is_monitor_open, |el| el.bg(t.subtle_selected))
+                                            .hover(|s| s.bg(t.subtle_hover))
+                                            .child(fluent_icon(
+                                                ICON_DESKTOP,
+                                                15.0,
+                                                if is_monitor_open {
+                                                    t.accent
+                                                } else {
+                                                    t.text_primary
+                                                },
+                                            ))
+                                            .child(
+                                                div()
+                                                    .relative()
+                                                    .top(px(-0.5))
+                                                    .text_size(px(11.0))
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(if is_monitor_open {
+                                                        t.accent
+                                                    } else {
+                                                        t.text_secondary
+                                                    })
+                                                    .child(format!("{monitor_num}")),
+                                            )
+                                            .on_click(move |event, window, cx| {
+                                                let _ = monitor_entity.update(cx, |this, cx| {
+                                                    this.open_or_toggle_dropdown(
+                                                        OpenDropdown::MainDisplay,
+                                                        "dd-main-display",
+                                                        display_items.clone(),
+                                                        event.position(),
+                                                        true,
+                                                        t,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                });
+                                            }),
+                                    )
+                            })
                             .child(
                                 div()
                                     .id("btn-footer-mic")
@@ -1060,6 +1185,26 @@ impl FluentCastApp {
                                     ))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.engine.toggle_system_audio();
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(div().w(px(1.0)).h(px(14.0)).mx_1().bg(t.divider))
+                            .child(
+                                div()
+                                    .id("btn-open-settings")
+                                    .cursor_pointer()
+                                    .size(px(28.0))
+                                    .rounded_md()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .hover(|s| s.bg(t.subtle_hover))
+                                    .child(fluent_icon(ICON_SETTINGS, 15.0, t.text_primary))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.close_dropdown(cx);
+                                        this.page = Page::Settings;
+                                        this.page_anim_seq = this.page_anim_seq.wrapping_add(1);
+                                        this.sync_window_size(window);
                                         cx.notify();
                                     })),
                             ),

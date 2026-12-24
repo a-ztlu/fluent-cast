@@ -77,6 +77,7 @@ pub(super) enum OpenDropdown {
     Display,
     Theme,
     Language,
+    MainDisplay,
 }
 
 impl OpenDropdown {
@@ -87,6 +88,7 @@ impl OpenDropdown {
             OpenDropdown::Display => 2,
             OpenDropdown::Theme => 3,
             OpenDropdown::Language => 4,
+            OpenDropdown::MainDisplay => 5,
         }
     }
 }
@@ -100,13 +102,15 @@ pub struct FluentCastApp {
     pub(super) hotkey_failed_slots: Vec<HotkeySlot>,
     last_hotkey_failed_rev: u64,
     pub(super) hotkey_conflict: Option<HotkeyConflictNotice>,
+    pub(super) hotkey_banner_dismissed: bool,
+    pub(super) hotkey_infobar_anim_seq: u64,
     pub(super) page: Page,
     pub(super) recent_clips_expanded: bool,
     pub(super) audio_test_expanded: bool,
     pub(super) open_dropdown: Option<OpenDropdown>,
     pub(super) dropdown_window: Option<AnyWindowHandle>,
     pub(super) dropdown_seq: u64,
-    pub(super) dropdown_anchors: Rc<RefCell<[Option<Bounds<Pixels>>; 5]>>,
+    pub(super) dropdown_anchors: Rc<RefCell<[Option<Bounds<Pixels>>; 6]>>,
     pub(super) _dropdown_open_task: Option<gpui::Task<()>>,
     pub(super) banner_window: Option<AnyWindowHandle>,
     pub(super) banner_seq: u64,
@@ -270,20 +274,26 @@ impl FluentCastApp {
                 cx.background_executor()
                     .timer(Duration::from_millis(50))
                     .await;
-                let mut replay_toggled = false;
+                let mut needs_resize = false;
                 let keep_going = this.update(cx, |app, cx| {
                     let mut changed = false;
                     let hk_rev = app.hotkeys.failed_revision();
                     if hk_rev != app.last_hotkey_failed_rev {
                         app.last_hotkey_failed_rev = hk_rev;
                         let failed = app.hotkeys.failed_slots();
-                        if !failed.is_empty() {
-                            let bindings: Vec<_> =
-                                failed.iter().map(|&slot| app.engine.hotkey(slot)).collect();
-                            app.engine
-                                .set_status(StatusEvent::HotkeyInUseByOtherApp(bindings));
+                        let was_showing = app.shows_main_hotkey_infobar();
+                        if failed.is_empty() {
+                            app.hotkey_banner_dismissed = false;
+                        } else if failed != app.hotkey_failed_slots {
+                            app.hotkey_banner_dismissed = false;
+                            app.hotkey_infobar_anim_seq =
+                                app.hotkey_infobar_anim_seq.wrapping_add(1);
                         }
                         app.hotkey_failed_slots = failed;
+                        if app.page == Page::Main && was_showing != app.shows_main_hotkey_infobar()
+                        {
+                            needs_resize = true;
+                        }
                         changed = true;
                     }
                     while let Some(action) = app.hotkeys.try_recv() {
@@ -292,7 +302,7 @@ impl FluentCastApp {
                             HotkeyAction::OpenApp => app.toggle_window_visibility(cx),
                             HotkeyAction::ToggleReplay => {
                                 app.engine.toggle_replay();
-                                replay_toggled = true;
+                                needs_resize = true;
                             }
                             HotkeyAction::ToggleRecording => app.engine.toggle_recording(),
                             HotkeyAction::SaveReplay => app.engine.save_replay(),
@@ -303,7 +313,7 @@ impl FluentCastApp {
                     }
                     if app.engine.poll_session_failure() {
                         changed = true;
-                        replay_toggled = true;
+                        needs_resize = true;
                     }
                     let saved_events = app.engine.take_saved_events();
                     if let Some(event) = saved_events.into_iter().last() {
@@ -328,7 +338,7 @@ impl FluentCastApp {
                 if keep_going.is_err() {
                     break;
                 }
-                if replay_toggled {
+                if needs_resize {
                     let _ = win_handle.update(cx, |_, window, cx| {
                         let _ = this.update(cx, |app, _| {
                             app.sync_window_size(window);
@@ -363,13 +373,15 @@ impl FluentCastApp {
             hotkey_failed_slots: Vec::new(),
             last_hotkey_failed_rev: 0,
             hotkey_conflict: None,
+            hotkey_banner_dismissed: false,
+            hotkey_infobar_anim_seq: 0,
             page: Page::Main,
             recent_clips_expanded: true,
             audio_test_expanded: true,
             open_dropdown: None,
             dropdown_window: None,
             dropdown_seq: 0,
-            dropdown_anchors: Rc::new(RefCell::new([None; 5])),
+            dropdown_anchors: Rc::new(RefCell::new([None; 6])),
             _dropdown_open_task: None,
             banner_window: None,
             banner_seq: 0,
@@ -620,17 +632,11 @@ impl FluentCastApp {
                     binding,
                     conflict_slot,
                 });
-                self.engine.set_status(StatusEvent::HotkeyConflict {
-                    binding,
-                    conflict_slot,
-                });
             } else if (self.engine.hotkey(slot) != binding
                 || self.hotkey_failed_slots.contains(&slot))
                 && !probe_os_hotkey_available(binding)
             {
                 self.hotkey_conflict = Some(HotkeyConflictNotice::ExternalApp(binding));
-                self.engine
-                    .set_status(StatusEvent::HotkeyInUseByOtherApp(vec![binding]));
             } else if let Ok(new_cfg) = self.engine.set_hotkey(slot, binding) {
                 self.listening_hotkey = None;
                 self.hotkey_conflict = None;
@@ -646,15 +652,21 @@ impl FluentCastApp {
             );
             if !is_modifier_only {
                 self.hotkey_conflict = Some(HotkeyConflictNotice::NeedModifier);
-                self.engine.set_status(StatusEvent::HotkeyNeedModifier);
                 cx.notify();
             }
         }
     }
 
+    pub(super) fn shows_main_hotkey_infobar(&self) -> bool {
+        !self.hotkey_failed_slots.is_empty() && !self.hotkey_banner_dismissed
+    }
+
     fn collapsed_main_height(&self) -> f32 {
         // Base: titlebar (36) + paddings (24) + mode tiles (158) + gap (12) + collapsed recent card (52) + footer (42)
         let mut h = 324.0;
+        if self.shows_main_hotkey_infobar() {
+            h += 76.0;
+        }
         if self.engine.is_replay_armed() {
             h += 48.0;
         }
@@ -993,8 +1005,15 @@ pub(super) fn should_auto_expand_recent_clips(
     current_height > prev_height + 0.5 && current_height >= collapsed_height + 146.0
 }
 
-pub(super) fn visible_recent_clip_slots(viewport_height: f32, replay_armed: bool) -> usize {
+pub(super) fn visible_recent_clip_slots(
+    viewport_height: f32,
+    replay_armed: bool,
+    show_hotkey_infobar: bool,
+) -> usize {
     let mut overhead = 324.0;
+    if show_hotkey_infobar {
+        overhead += 76.0;
+    }
     if replay_armed {
         overhead += 48.0;
     }
@@ -1154,13 +1173,14 @@ mod tests {
 
     #[test]
     fn visible_recent_clip_slots_scales_with_height() {
-        assert_eq!(visible_recent_clip_slots(420.0, false), 2);
-        assert_eq!(visible_recent_clip_slots(470.0, false), 2);
-        assert_eq!(visible_recent_clip_slots(612.0, false), 4);
-        assert_eq!(visible_recent_clip_slots(756.0, false), 6);
-        assert_eq!(visible_recent_clip_slots(768.0, false), 6);
-        assert_eq!(visible_recent_clip_slots(900.0, false), 6);
-        assert_eq!(visible_recent_clip_slots(768.0, true), 4);
+        assert_eq!(visible_recent_clip_slots(420.0, false, false), 2);
+        assert_eq!(visible_recent_clip_slots(470.0, false, false), 2);
+        assert_eq!(visible_recent_clip_slots(612.0, false, false), 4);
+        assert_eq!(visible_recent_clip_slots(756.0, false, false), 6);
+        assert_eq!(visible_recent_clip_slots(768.0, false, false), 6);
+        assert_eq!(visible_recent_clip_slots(900.0, false, false), 6);
+        assert_eq!(visible_recent_clip_slots(768.0, true, false), 4);
+        assert_eq!(visible_recent_clip_slots(768.0, false, true), 4);
     }
 
     #[test]

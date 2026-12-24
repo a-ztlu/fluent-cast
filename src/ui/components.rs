@@ -8,7 +8,7 @@ use gpui::{
 };
 
 use super::i18n::Strings;
-use super::icons::{fluent_icon, ICON_CHEVRON_DOWN, ICON_CHEVRON_UP};
+use super::icons::{fluent_icon, ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, ICON_WIN_CLOSE};
 use super::theme::FluentTheme;
 use super::{lerp_rgba, smoothstep};
 
@@ -343,5 +343,181 @@ impl RenderOnce for AudioMeterRow {
                             }),
                     ),
             )
+    }
+}
+
+/// WinUI 3 / Fluent Design 2 Critical `InfoBar` with circular error icon,
+/// bold title, wrapping message, optional outlined action button, and close button.
+#[derive(IntoElement)]
+pub struct InfoBar {
+    title: &'static str,
+    message: SharedString,
+    theme: FluentTheme,
+    action: Option<(ElementId, &'static str, ClickHandler)>,
+    on_close: Option<(ElementId, ClickHandler)>,
+}
+
+impl InfoBar {
+    pub fn critical(
+        title: &'static str,
+        message: impl Into<SharedString>,
+        theme: FluentTheme,
+    ) -> Self {
+        Self {
+            title,
+            message: message.into(),
+            theme,
+            action: None,
+            on_close: None,
+        }
+    }
+
+    pub fn action(
+        mut self,
+        id: impl Into<ElementId>,
+        label: &'static str,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.action = Some((id.into(), label, Box::new(handler)));
+        self
+    }
+
+    pub fn on_close(
+        mut self,
+        id: impl Into<ElementId>,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_close = Some((id.into(), Box::new(handler)));
+        self
+    }
+}
+
+impl RenderOnce for InfoBar {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let t = self.theme;
+        let bg = if t.is_dark {
+            gpui::rgba(0x442726E8)
+        } else {
+            t.critical_bg
+        };
+        let border = if t.is_dark {
+            gpui::rgba(0xFFFFFF14)
+        } else {
+            gpui::rgba(0x00000014)
+        };
+        let badge_glyph = if t.is_dark {
+            gpui::rgba(0x2B1414FF)
+        } else {
+            gpui::rgba(0xFFFFFFFF)
+        };
+        let btn_bg = if t.is_dark {
+            gpui::rgba(0xFFFFFF0D)
+        } else {
+            gpui::rgba(0xFFFFFFB3)
+        };
+        let btn_bg_hover = if t.is_dark {
+            gpui::rgba(0xFFFFFF18)
+        } else {
+            gpui::rgba(0xFFFFFFE6)
+        };
+        let btn_border = if t.is_dark {
+            gpui::rgba(0xFFFFFF1F)
+        } else {
+            gpui::rgba(0x00000020)
+        };
+        let msg_color = if t.is_dark {
+            gpui::rgba(0xFFFFFFE6)
+        } else {
+            t.text_primary
+        };
+
+        div()
+            .w_full()
+            .px_3()
+            .py_2p5()
+            .rounded_md()
+            .bg(bg)
+            .border_1()
+            .border_color(border)
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2p5()
+            // Circular critical error badge matching WinUI 3 InfoBar
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .size(px(18.0))
+                    .rounded_full()
+                    .bg(t.critical_text)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(fluent_icon(ICON_WIN_CLOSE, 8.0, badge_glyph)),
+            )
+            // Bold title + wrapping message
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(t.text_primary)
+                            .child(self.title),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(msg_color)
+                            .child(self.message),
+                    ),
+            )
+            // Optional right-aligned outlined action button
+            .when_some(self.action, |el, (id, label, handler)| {
+                el.child(
+                    div()
+                        .id(id)
+                        .cursor_pointer()
+                        .flex_shrink_0()
+                        .h(px(28.0))
+                        .px_2p5()
+                        .rounded_sm()
+                        .bg(btn_bg)
+                        .border_1()
+                        .border_color(btn_border)
+                        .hover(move |s| s.bg(btn_bg_hover))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(t.text_primary)
+                        .whitespace_nowrap()
+                        .child(label)
+                        .on_click(move |event, window, cx| handler(event, window, cx)),
+                )
+            })
+            // Dismiss close button
+            .when_some(self.on_close, |el, (id, handler)| {
+                el.child(
+                    div()
+                        .id(id)
+                        .cursor_pointer()
+                        .flex_shrink_0()
+                        .size(px(26.0))
+                        .rounded_sm()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .hover(|s| s.bg(t.subtle_hover))
+                        .child(fluent_icon(ICON_WIN_CLOSE, 10.0, t.text_primary))
+                        .on_click(move |event, window, cx| handler(event, window, cx)),
+                )
+            })
     }
 }

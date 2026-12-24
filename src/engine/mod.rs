@@ -100,11 +100,6 @@ pub enum StatusEvent {
     ThemeChanged(ThemeMode),
     OutputDirChanged(PathBuf),
     OutputDirPrepareFailed(String),
-    HotkeyConflict {
-        binding: HotkeyBinding,
-        conflict_slot: HotkeySlot,
-    },
-    HotkeyInUseByOtherApp(Vec<HotkeyBinding>),
     HotkeyChanged {
         slot: HotkeySlot,
         binding: HotkeyBinding,
@@ -112,7 +107,6 @@ pub enum StatusEvent {
     HotkeysReset,
     HotkeyPressPrompt(HotkeySlot),
     HotkeyCancelled,
-    HotkeyNeedModifier,
     ClipMissingRefreshed,
     CaptureSessionStartFailed(String),
     EncoderError(String),
@@ -1116,10 +1110,6 @@ impl RecorderEngine {
         binding: HotkeyBinding,
     ) -> std::result::Result<HotkeyConfig, HotkeySlot> {
         if let Some(conflict_slot) = self.hotkeys.find_conflict(slot, binding) {
-            self.shared.set_status(StatusEvent::HotkeyConflict {
-                binding,
-                conflict_slot,
-            });
             return Err(conflict_slot);
         }
         self.hotkeys.set(slot, binding);

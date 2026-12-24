@@ -27,7 +27,8 @@ pub struct Strings {
     pub settings: &'static str,
     pub section_audio: &'static str,
     pub section_replay_length: &'static str,
-    pub section_video_appearance: &'static str,
+    pub section_video: &'static str,
+    pub section_appearance: &'static str,
     pub section_hotkeys: &'static str,
     // Audio settings
     pub system_audio: &'static str,
@@ -71,6 +72,8 @@ pub struct Strings {
     pub hotkey_save: &'static str,
     pub hotkey_save_desc: &'static str,
     pub hotkey_cancelled: &'static str,
+    pub hotkey_conflict_title: &'static str,
+    pub hotkey_invalid_title: &'static str,
     pub hotkey_need_modifier: &'static str,
     pub hotkey_slot_in_use_desc: &'static str,
     // Generic controls / badges
@@ -98,7 +101,8 @@ pub const EN: Strings = Strings {
     settings: "Settings",
     section_audio: "Audio",
     section_replay_length: "Replay Length",
-    section_video_appearance: "Video & Appearance",
+    section_video: "Video",
+    section_appearance: "Appearance",
     section_hotkeys: "Hotkeys",
     system_audio: "System",
     system_audio_desc: "Capture desktop and game audio",
@@ -139,7 +143,9 @@ pub const EN: Strings = Strings {
     hotkey_save: "Save Replay",
     hotkey_save_desc: "Save buffered gameplay clip",
     hotkey_cancelled: "Hotkey change cancelled",
-    hotkey_need_modifier: "Include Ctrl, Alt, Shift, or use F1–F12",
+    hotkey_conflict_title: "Hotkey conflict",
+    hotkey_invalid_title: "Invalid hotkey",
+    hotkey_need_modifier: "Include Ctrl, Alt, Shift, or use F1–F12.",
     hotkey_slot_in_use_desc: "In use by another app — click to rebind",
     on: "On",
     off: "Off",
@@ -164,7 +170,8 @@ pub const ZH_CN: Strings = Strings {
     settings: "设置",
     section_audio: "音频",
     section_replay_length: "回放时长",
-    section_video_appearance: "视频与外观",
+    section_video: "视频",
+    section_appearance: "外观",
     section_hotkeys: "快捷键",
     system_audio: "系统声音",
     system_audio_desc: "捕获桌面与游戏音频",
@@ -205,7 +212,9 @@ pub const ZH_CN: Strings = Strings {
     hotkey_save: "保存回放",
     hotkey_save_desc: "保存当前缓存的游戏片段",
     hotkey_cancelled: "已取消修改快捷键",
-    hotkey_need_modifier: "请搭配 Ctrl、Alt、Shift 或使用 F1–F12",
+    hotkey_conflict_title: "快捷键冲突",
+    hotkey_invalid_title: "快捷键无效",
+    hotkey_need_modifier: "请搭配 Ctrl、Alt、Shift 或使用 F1–F12。",
     hotkey_slot_in_use_desc: "已被其他应用占用 — 点击重新绑定",
     on: "开",
     off: "关",
@@ -315,6 +324,19 @@ impl Strings {
         }
     }
 
+    pub fn hotkey_in_app_conflict(
+        &self,
+        binding: HotkeyBinding,
+        conflict_slot: HotkeySlot,
+    ) -> String {
+        let key = binding.display_label();
+        if self.is_zh {
+            format!("{key} 已被「{}」占用。", self.hotkey_slot_label(conflict_slot))
+        } else {
+            format!("{key} is already bound to {}.", conflict_slot.label())
+        }
+    }
+
     pub fn hotkey_in_use_by_other_app(&self, bindings: &[HotkeyBinding]) -> String {
         let keys = bindings
             .iter()
@@ -322,9 +344,9 @@ impl Strings {
             .collect::<Vec<_>>()
             .join(", ");
         if self.is_zh {
-            format!("快捷键冲突：{keys} 已被其他应用占用")
+            format!("{keys} 已被其他应用占用。")
         } else {
-            format!("Hotkey conflict: {keys} already in use by another app")
+            format!("{keys} already in use by another app.")
         }
     }
 
@@ -554,20 +576,6 @@ impl Strings {
                     format!("Failed to prepare output folder: {err}")
                 }
             }
-            StatusEvent::HotkeyConflict {
-                binding,
-                conflict_slot,
-            } => {
-                let key = binding.display_label();
-                if self.is_zh {
-                    format!("{key} 已被「{}」占用", self.hotkey_slot_label(*conflict_slot))
-                } else {
-                    format!("{key} is already bound to {}", conflict_slot.label())
-                }
-            }
-            StatusEvent::HotkeyInUseByOtherApp(bindings) => {
-                self.hotkey_in_use_by_other_app(bindings)
-            }
             StatusEvent::HotkeyChanged { slot, binding } => {
                 let key = binding.display_label();
                 if self.is_zh {
@@ -585,7 +593,6 @@ impl Strings {
             }
             StatusEvent::HotkeyPressPrompt(slot) => self.press_hotkey_status(*slot),
             StatusEvent::HotkeyCancelled => self.hotkey_cancelled.to_string(),
-            StatusEvent::HotkeyNeedModifier => self.hotkey_need_modifier.to_string(),
             StatusEvent::ClipMissingRefreshed => self.clip_missing_refreshed.to_string(),
             StatusEvent::CaptureSessionStartFailed(err) => {
                 if self.is_zh {
@@ -624,6 +631,10 @@ mod tests {
 
         assert_eq!(en.settings, "Settings");
         assert_eq!(zh.settings, "设置");
+        assert_eq!(en.section_video, "Video");
+        assert_eq!(zh.section_video, "视频");
+        assert_eq!(en.section_appearance, "Appearance");
+        assert_eq!(zh.section_appearance, "外观");
         assert_eq!(en.theme, "Theme");
         assert_eq!(zh.theme, "主题");
         assert_eq!(en.language, "Language");
@@ -673,11 +684,15 @@ mod tests {
             .format_status(&StatusEvent::SaveBannerChanged(false))
             .contains("已关闭"));
         let alt_z = HotkeyBinding::new(true, false, false, 0x5A);
-        assert!(en
-            .format_status(&StatusEvent::HotkeyInUseByOtherApp(vec![alt_z]))
-            .contains("Alt+Z"));
+        assert!(en.hotkey_in_use_by_other_app(&[alt_z]).contains("Alt+Z"));
         assert!(zh
-            .format_status(&StatusEvent::HotkeyInUseByOtherApp(vec![alt_z]))
+            .hotkey_in_use_by_other_app(&[alt_z])
             .contains("其他应用占用"));
+        assert!(en
+            .hotkey_in_app_conflict(alt_z, HotkeySlot::OpenApp)
+            .contains("Open / Hide App"));
+        assert!(zh
+            .hotkey_in_app_conflict(alt_z, HotkeySlot::OpenApp)
+            .contains("显示 / 隐藏窗口"));
     }
 }

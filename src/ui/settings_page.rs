@@ -26,9 +26,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use crate::engine::hotkeys::HotkeySlot;
 use crate::engine::settings::{Language, ThemeMode};
-use crate::engine::{EngineSnapshot, StatusEvent};
+use crate::engine::EngineSnapshot;
 
-use super::components::{AudioMeterRow, ComboButton, SectionHeading, SettingsCard, ToggleSwitch};
+use super::components::{
+    AudioMeterRow, ComboButton, InfoBar, SectionHeading, SettingsCard, ToggleSwitch,
+};
 use super::i18n::Strings;
 use super::icons::{
     fluent_icon, ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, ICON_DARK_THEME, ICON_DESKTOP,
@@ -215,6 +217,7 @@ fn compute_dropdown_popup_bounds(
     button_bounds: Bounds<Pixels>,
     display_bounds: Option<Bounds<Pixels>>,
     items: &[(String, bool, DropdownAction)],
+    prefer_above: bool,
 ) -> Bounds<Pixels> {
     let popup_w = estimate_popup_width(items);
     let count = items.len();
@@ -227,7 +230,11 @@ fn compute_dropdown_popup_bounds(
     let btn_bottom = main_y + f32::from(button_bounds.bottom());
 
     let mut x = btn_right - popup_w;
-    let mut y = btn_bottom + 4.0;
+    let mut y = if prefer_above {
+        btn_top - 4.0 - popup_h
+    } else {
+        btn_bottom + 4.0
+    };
 
     if let Some(disp) = display_bounds {
         let margin = 8.0;
@@ -236,7 +243,11 @@ fn compute_dropdown_popup_bounds(
         let min_y = f32::from(disp.top()) + margin;
         let max_y = (f32::from(disp.bottom()) - margin - popup_h).max(min_y);
 
-        if y + popup_h > f32::from(disp.bottom()) - margin {
+        if prefer_above {
+            if y < min_y {
+                y = btn_bottom + 4.0;
+            }
+        } else if y + popup_h > f32::from(disp.bottom()) - margin {
             y = btn_top - 4.0 - popup_h;
         }
         x = x.clamp(min_x, max_x);
@@ -256,6 +267,27 @@ pub(super) enum DropdownAction {
     Noop,
 }
 
+pub(super) fn display_dropdown_items(
+    snap: &EngineSnapshot,
+    s: &Strings,
+) -> Vec<(String, bool, DropdownAction)> {
+    if snap.monitors.is_empty() {
+        vec![(s.primary_display.to_string(), true, DropdownAction::Noop)]
+    } else {
+        snap.monitors
+            .iter()
+            .enumerate()
+            .map(|(idx, m)| {
+                (
+                    format!("{} ({}×{})", m.name, m.width, m.height),
+                    idx == snap.monitor_index,
+                    DropdownAction::Monitor(idx),
+                )
+            })
+            .collect()
+    }
+}
+
 impl FluentCastApp {
     fn apply_dropdown_action(&mut self, action: DropdownAction) {
         match action {
@@ -269,12 +301,13 @@ impl FluentCastApp {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn open_or_toggle_dropdown(
+    pub(super) fn open_or_toggle_dropdown(
         &mut self,
         kind: OpenDropdown,
         id: &'static str,
         items: Vec<(String, bool, DropdownAction)>,
         click_pos: Point<Pixels>,
+        prefer_above: bool,
         theme: FluentTheme,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -305,6 +338,7 @@ impl FluentCastApp {
             button_bounds,
             display.as_ref().map(|d| d.bounds()),
             &items,
+            prefer_above,
         );
         let display_id = display.map(|d| d.id());
         let owner_hwnd = self.hwnd_raw;
@@ -398,6 +432,7 @@ impl FluentCastApp {
                             id,
                             items.clone(),
                             event.position(),
+                            false,
                             t,
                             window,
                             cx,
@@ -704,13 +739,13 @@ impl FluentCastApp {
                             ),
                     ),
             )
-            // Section 3: Video & Appearance (production WinUI 3 SettingsCards)
+            // Section 3: Video (production WinUI 3 SettingsCards)
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(SectionHeading::new(s.section_video_appearance, t))
+                    .child(SectionHeading::new(s.section_video, t))
                     .child(SettingsCard::new(
                         ICON_TOP_SPEED,
                         s.frame_rate,
@@ -762,21 +797,7 @@ impl FluentCastApp {
                                 .get(snap.monitor_index)
                                 .map(|m| m.name.clone())
                                 .unwrap_or_else(|| s.primary_short.into());
-                            let display_items = if snap.monitors.is_empty() {
-                                vec![(s.primary_display.to_string(), true, DropdownAction::Noop)]
-                            } else {
-                                snap.monitors
-                                    .iter()
-                                    .enumerate()
-                                    .map(|(idx, m)| {
-                                        (
-                                            format!("{} ({}×{})", m.name, m.width, m.height),
-                                            idx == snap.monitor_index,
-                                            DropdownAction::Monitor(idx),
-                                        )
-                                    })
-                                    .collect()
-                            };
+                            let display_items = display_dropdown_items(snap, s);
                             self.render_dropdown(
                                 "dd-display",
                                 OpenDropdown::Display,
@@ -786,72 +807,6 @@ impl FluentCastApp {
                                 cx,
                             )
                         },
-                    ))
-                    .child(SettingsCard::new(
-                        ICON_DARK_THEME,
-                        s.theme,
-                        s.theme_desc,
-                        t,
-                        self.render_dropdown(
-                            "dd-theme",
-                            OpenDropdown::Theme,
-                            s.theme_label(snap.theme_mode),
-                            [ThemeMode::System, ThemeMode::Dark, ThemeMode::Light]
-                                .into_iter()
-                                .map(|mode| {
-                                    (
-                                        s.theme_label(mode).to_string(),
-                                        snap.theme_mode == mode,
-                                        DropdownAction::Theme(mode),
-                                    )
-                                })
-                                .collect(),
-                            t,
-                            cx,
-                        ),
-                    ))
-                    .child(SettingsCard::new(
-                        ICON_GLOBE,
-                        s.language,
-                        s.language_desc,
-                        t,
-                        self.render_dropdown(
-                            "dd-language",
-                            OpenDropdown::Language,
-                            snap.language.native_name(),
-                            Language::ALL
-                                .into_iter()
-                                .map(|lang| {
-                                    (
-                                        lang.native_name().to_string(),
-                                        snap.language == lang,
-                                        DropdownAction::Language(lang),
-                                    )
-                                })
-                                .collect(),
-                            t,
-                            cx,
-                        ),
-                    ))
-                    .child(SettingsCard::new(
-                        ICON_SAVE,
-                        s.save_banner,
-                        s.save_banner_desc,
-                        t,
-                        ToggleSwitch::new(
-                            "toggle-save-banner",
-                            snap.show_save_banner,
-                            self.banner_toggle_anim,
-                            s,
-                            t,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.engine.toggle_show_save_banner();
-                            if !this.engine.show_save_banner() {
-                                this.close_banner(cx);
-                            }
-                            cx.notify();
-                        })),
                     ))
                     .child(SettingsCard::new(
                         ICON_DEVELOPER_BOARD,
@@ -936,7 +891,81 @@ impl FluentCastApp {
                             ),
                     )),
             )
-            // Section 4: Hotkeys (customizable global key bindings)
+            // Section 4: Appearance (production WinUI 3 SettingsCards)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(SectionHeading::new(s.section_appearance, t))
+                    .child(SettingsCard::new(
+                        ICON_DARK_THEME,
+                        s.theme,
+                        s.theme_desc,
+                        t,
+                        self.render_dropdown(
+                            "dd-theme",
+                            OpenDropdown::Theme,
+                            s.theme_label(snap.theme_mode),
+                            [ThemeMode::System, ThemeMode::Dark, ThemeMode::Light]
+                                .into_iter()
+                                .map(|mode| {
+                                    (
+                                        s.theme_label(mode).to_string(),
+                                        snap.theme_mode == mode,
+                                        DropdownAction::Theme(mode),
+                                    )
+                                })
+                                .collect(),
+                            t,
+                            cx,
+                        ),
+                    ))
+                    .child(SettingsCard::new(
+                        ICON_GLOBE,
+                        s.language,
+                        s.language_desc,
+                        t,
+                        self.render_dropdown(
+                            "dd-language",
+                            OpenDropdown::Language,
+                            snap.language.native_name(),
+                            Language::ALL
+                                .into_iter()
+                                .map(|lang| {
+                                    (
+                                        lang.native_name().to_string(),
+                                        snap.language == lang,
+                                        DropdownAction::Language(lang),
+                                    )
+                                })
+                                .collect(),
+                            t,
+                            cx,
+                        ),
+                    ))
+                    .child(SettingsCard::new(
+                        ICON_SAVE,
+                        s.save_banner,
+                        s.save_banner_desc,
+                        t,
+                        ToggleSwitch::new(
+                            "toggle-save-banner",
+                            snap.show_save_banner,
+                            self.banner_toggle_anim,
+                            s,
+                            t,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.engine.toggle_show_save_banner();
+                            if !this.engine.show_save_banner() {
+                                this.close_banner(cx);
+                            }
+                            cx.notify();
+                        })),
+                    )),
+            )
+            // Section 5: Hotkeys (customizable global key bindings)
             .child(
                 div()
                     .flex()
@@ -976,45 +1005,61 @@ impl FluentCastApp {
                                     })),
                             ),
                     )
-                    // Inline conflict notice for in-app duplicates, external-app collisions, or invalid keys
+                    // WinUI 3 Critical InfoBar for in-app duplicates, external-app collisions, or invalid keys
                     .when_some(
                         match self.hotkey_conflict {
                             Some(HotkeyConflictNotice::InApp {
                                 binding,
                                 conflict_slot,
-                            }) => Some(s.format_status(&StatusEvent::HotkeyConflict {
-                                binding,
-                                conflict_slot,
-                            })),
-                            Some(HotkeyConflictNotice::ExternalApp(binding)) => {
-                                Some(s.hotkey_in_use_by_other_app(&[binding]))
-                            }
-                            Some(HotkeyConflictNotice::NeedModifier) => {
-                                Some(s.hotkey_need_modifier.to_string())
-                            }
-                            None if !self.hotkey_failed_slots.is_empty() => {
+                            }) => Some((
+                                s.hotkey_conflict_title,
+                                s.hotkey_in_app_conflict(binding, conflict_slot),
+                                true,
+                            )),
+                            Some(HotkeyConflictNotice::ExternalApp(binding)) => Some((
+                                s.hotkey_conflict_title,
+                                s.hotkey_in_use_by_other_app(&[binding]),
+                                true,
+                            )),
+                            Some(HotkeyConflictNotice::NeedModifier) => Some((
+                                s.hotkey_invalid_title,
+                                s.hotkey_need_modifier.to_string(),
+                                true,
+                            )),
+                            None if !self.hotkey_failed_slots.is_empty()
+                                && !self.hotkey_banner_dismissed =>
+                            {
                                 let failed_bindings: Vec<_> = self
                                     .hotkey_failed_slots
                                     .iter()
                                     .map(|&slot| snap.hotkeys.get(slot))
                                     .collect();
-                                Some(s.hotkey_in_use_by_other_app(&failed_bindings))
+                                Some((
+                                    s.hotkey_conflict_title,
+                                    s.hotkey_in_use_by_other_app(&failed_bindings),
+                                    false,
+                                ))
                             }
                             None => None,
                         },
-                        |el, msg| {
+                        |el, (title, msg, is_live_conflict)| {
+                            let close_entity = cx.entity().downgrade();
                             el.child(
-                                div()
-                                    .mb_1()
-                                    .px_3()
-                                    .py_2()
-                                    .rounded_md()
-                                    .bg(t.critical_bg)
-                                    .border_1()
-                                    .border_color(t.critical)
-                                    .text_xs()
-                                    .text_color(t.critical_text)
-                                    .child(msg),
+                                div().mb_1().child(
+                                    InfoBar::critical(title, msg, t).on_close(
+                                        "settings-hotkey-infobar-close",
+                                        move |_, _, cx| {
+                                            let _ = close_entity.update(cx, |this, cx| {
+                                                if is_live_conflict {
+                                                    this.hotkey_conflict = None;
+                                                } else {
+                                                    this.hotkey_banner_dismissed = true;
+                                                }
+                                                cx.notify();
+                                            });
+                                        },
+                                    ),
+                                ),
                             )
                         },
                     )
@@ -1119,7 +1164,7 @@ impl FluentCastApp {
                         )
                     })),
             )
-            // Section 5: About Fluent Cast
+            // Section 6: About Fluent Cast
             .child(
                 div()
                     .flex()
@@ -1236,7 +1281,7 @@ mod tests {
         ];
 
         // Right-aligned below the button: right edge = 100 + 350 = 450, width = 152 -> x = 298, y = 332.
-        let b = compute_dropdown_popup_bounds(main, btn, Some(disp), &items);
+        let b = compute_dropdown_popup_bounds(main, btn, Some(disp), &items, false);
         assert!((f32::from(b.origin.x) - 298.0).abs() < 0.01);
         assert!((f32::from(b.origin.y) - 332.0).abs() < 0.01);
         assert!((f32::from(b.size.width) - 152.0).abs() < 0.01);
@@ -1248,19 +1293,30 @@ mod tests {
             true,
             DropdownAction::Noop,
         )];
-        let cjk_b = compute_dropdown_popup_bounds(main, btn, Some(disp), &cjk_items);
+        let cjk_b = compute_dropdown_popup_bounds(main, btn, Some(disp), &cjk_items, false);
         assert!((f32::from(cjk_b.size.width) - 260.0).abs() < 0.01);
 
         // Flips above button when overflowing bottom of display.
         let low_btn = Bounds::new(point(px(260.0), px(920.0)), size(px(90.0), px(28.0)));
-        let flipped = compute_dropdown_popup_bounds(main, low_btn, Some(disp), &items);
+        let flipped = compute_dropdown_popup_bounds(main, low_btn, Some(disp), &items, false);
         // btn_top = 1020 -> flipped y = 1020 - 4 - 76 = 940.
         assert!((f32::from(flipped.origin.y) - 940.0).abs() < 0.01);
+
+        // Preferring above (footer monitor switcher) opens above button and flips below near top edge.
+        let above = compute_dropdown_popup_bounds(main, btn, Some(disp), &items, true);
+        // btn_top = 300 -> above y = 300 - 4 - 76 = 220.
+        assert!((f32::from(above.origin.y) - 220.0).abs() < 0.01);
+        let top_main = Bounds::new(point(px(100.0), px(0.0)), size(px(368.0), px(470.0)));
+        let top_btn = Bounds::new(point(px(260.0), px(10.0)), size(px(40.0), px(28.0)));
+        let flipped_down =
+            compute_dropdown_popup_bounds(top_main, top_btn, Some(disp), &items, true);
+        // btn_bottom = 38 -> flipped y = 38 + 4 = 42.
+        assert!((f32::from(flipped_down.origin.y) - 42.0).abs() < 0.01);
 
         // Clamps horizontally inside display margins when button is near left edge.
         let left_main = Bounds::new(point(px(0.0), px(100.0)), size(px(368.0), px(560.0)));
         let left_btn = Bounds::new(point(px(10.0), px(100.0)), size(px(40.0), px(28.0)));
-        let clamped = compute_dropdown_popup_bounds(left_main, left_btn, Some(disp), &items);
+        let clamped = compute_dropdown_popup_bounds(left_main, left_btn, Some(disp), &items, false);
         assert!((f32::from(clamped.origin.x) - 8.0).abs() < 0.01);
     }
 }

@@ -36,8 +36,10 @@ use super::icons::{fluent_icon, ICON_SAVE, ICON_VIDEO_CLIP};
 use super::theme::FluentTheme;
 use super::{ui_font, FluentCastApp};
 
-const BANNER_MARGIN_PX: f32 = 16.0;
-const BANNER_HEIGHT_PX: f32 = 56.0;
+const BANNER_MARGIN_PX: f32 = 20.0;
+const BANNER_HEIGHT_PX: f32 = 80.0;
+const BANNER_MIN_WIDTH_PX: f32 = 320.0;
+const BANNER_MAX_WIDTH_PX: f32 = 460.0;
 const BANNER_HOLD_DURATION: Duration = Duration::from_millis(3200);
 const BANNER_EXIT_DURATION: Duration = Duration::from_millis(260);
 
@@ -236,7 +238,7 @@ impl Render for SaveBannerView {
 
         let card = div()
             .size_full()
-            .px_3()
+            .px_4()
             .rounded(px(8.0))
             .bg(t.flyout_bg)
             .border_1()
@@ -244,21 +246,21 @@ impl Render for SaveBannerView {
             .flex()
             .flex_row()
             .items_center()
-            .gap_2p5()
+            .gap(px(14.0))
             .font(ui_font(self.language))
             // Left vertical accent pill
-            .child(div().w(px(3.0)).h(px(28.0)).rounded_full().bg(accent))
+            .child(div().w(px(4.0)).h(px(44.0)).rounded_full().bg(accent))
             // Icon badge
             .child(
                 div()
                     .flex_shrink_0()
-                    .size(px(30.0))
-                    .rounded_md()
+                    .size(px(44.0))
+                    .rounded_lg()
                     .bg(icon_bg)
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(fluent_icon(icon_path, 16.0, accent)),
+                    .child(fluent_icon(icon_path, 24.0, accent)),
             )
             // Title + clip filename & size
             .child(
@@ -267,10 +269,11 @@ impl Render for SaveBannerView {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap_0p5()
+                    .gap_1()
                     .child(
                         div()
-                            .text_sm()
+                            .text_size(px(18.0))
+                            .line_height(px(24.0))
                             .font_weight(title_weight)
                             .text_color(t.text_primary)
                             .whitespace_nowrap()
@@ -278,7 +281,7 @@ impl Render for SaveBannerView {
                     )
                     .child(
                         div()
-                            .text_xs()
+                            .text_sm()
                             .text_color(t.text_secondary)
                             .truncate()
                             .child(self.subtitle.clone()),
@@ -289,14 +292,14 @@ impl Render for SaveBannerView {
             card.with_animation(
                 SharedString::from(format!("save-banner-exit-{}", self.seq)),
                 Animation::new(BANNER_EXIT_DURATION).with_easing(ease_out_quint()),
-                |el, d| el.opacity(1.0 - d).ml(px(-10.0 * d)),
+                |el, d| el.opacity(1.0 - d).ml(px(-14.0 * d)),
             )
             .into_any_element()
         } else {
             card.with_animation(
                 SharedString::from(format!("save-banner-enter-{}", self.seq)),
                 Animation::new(Duration::from_millis(220)).with_easing(ease_out_quint()),
-                |el, d| el.opacity(d).ml(px((1.0 - d) * -14.0)),
+                |el, d| el.opacity(d).ml(px((1.0 - d) * -18.0)),
             )
             .into_any_element()
         }
@@ -309,9 +312,9 @@ fn estimate_banner_width(title: &str, subtitle: &str) -> f32 {
             .map(|c| if c.is_ascii() { ascii } else { cjk })
             .sum()
     };
-    let title_w = text_w(title, 8.2, 14.5);
-    let sub_w = text_w(subtitle, 6.8, 12.0);
-    (title_w.max(sub_w) + 74.0).clamp(236.0, 340.0)
+    let title_w = text_w(title, 10.2, 18.5);
+    let sub_w = text_w(subtitle, 7.8, 14.0);
+    (title_w.max(sub_w) + 114.0).clamp(BANNER_MIN_WIDTH_PX, BANNER_MAX_WIDTH_PX)
 }
 
 fn compute_banner_bounds(
@@ -478,40 +481,40 @@ mod tests {
     #[test]
     fn banner_bounds_anchor_top_left_with_margin_and_clamp() {
         let disp = Bounds::new(point(px(0.0), px(0.0)), size(px(1920.0), px(1080.0)));
-        let b = compute_banner_bounds(Some(disp), 260.0, BANNER_HEIGHT_PX);
-        assert!((f32::from(b.origin.x) - 16.0).abs() < 0.01);
-        assert!((f32::from(b.origin.y) - 16.0).abs() < 0.01);
-        assert!((f32::from(b.size.width) - 260.0).abs() < 0.01);
+        let b = compute_banner_bounds(Some(disp), 360.0, BANNER_HEIGHT_PX);
+        assert!((f32::from(b.origin.x) - 20.0).abs() < 0.01);
+        assert!((f32::from(b.origin.y) - 20.0).abs() < 0.01);
+        assert!((f32::from(b.size.width) - 360.0).abs() < 0.01);
         assert!((f32::from(b.size.height) - BANNER_HEIGHT_PX).abs() < 0.01);
 
         // Secondary display with negative/offset origin anchors to that display's top-left.
         let second = Bounds::new(point(px(-1920.0), px(40.0)), size(px(1920.0), px(1080.0)));
-        let b2 = compute_banner_bounds(Some(second), 260.0, BANNER_HEIGHT_PX);
-        assert!((f32::from(b2.origin.x) - (-1904.0)).abs() < 0.01);
-        assert!((f32::from(b2.origin.y) - 56.0).abs() < 0.01);
+        let b2 = compute_banner_bounds(Some(second), 360.0, BANNER_HEIGHT_PX);
+        assert!((f32::from(b2.origin.x) - (-1900.0)).abs() < 0.01);
+        assert!((f32::from(b2.origin.y) - 60.0).abs() < 0.01);
 
-        // Width estimator clamps cleanly between 236 and 340.
-        assert!((estimate_banner_width("Saved", "a.mp4") - 236.0).abs() < 0.01);
+        // Width estimator clamps cleanly between 320 and 460.
+        assert!((estimate_banner_width("Saved", "a.mp4") - 320.0).abs() < 0.01);
         assert!(
             (estimate_banner_width("Recording saved", "rec_20261221_154917_extra_long_filename.mp4 • 128.4 MB")
-                - 340.0)
+                - 460.0)
                 .abs()
                 < 0.01
         );
 
         // Physical work-area placement handles mixed DPI and negative-origin secondary monitors.
         assert_eq!(
-            compute_physical_banner_rect(-1920, 0, 0, 1080, 260.0, BANNER_HEIGHT_PX, 1.0),
-            (-1904, 16, 260, 56)
+            compute_physical_banner_rect(-1920, 0, 0, 1080, 360.0, BANNER_HEIGHT_PX, 1.0),
+            (-1900, 20, 360, 80)
         );
         assert_eq!(
-            compute_physical_banner_rect(0, 0, 3840, 2100, 260.0, BANNER_HEIGHT_PX, 1.5),
-            (24, 24, 390, 84)
+            compute_physical_banner_rect(0, 0, 3840, 2100, 360.0, BANNER_HEIGHT_PX, 1.5),
+            (30, 30, 540, 120)
         );
         // Top taskbar offset (work_top = 48) stays below the taskbar.
         assert_eq!(
-            compute_physical_banner_rect(1920, 48, 3840, 1080, 260.0, BANNER_HEIGHT_PX, 1.25),
-            (1940, 68, 325, 70)
+            compute_physical_banner_rect(1920, 48, 3840, 1080, 360.0, BANNER_HEIGHT_PX, 1.25),
+            (1945, 73, 450, 100)
         );
     }
 }
