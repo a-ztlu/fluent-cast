@@ -5,7 +5,7 @@
 //! provides the `fluent_icon` and `color_svg_icon` rendering helpers.
 
 use std::borrow::Cow;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::Result;
 use gpui::{
@@ -43,6 +43,19 @@ pub const ICON_WIN_MIN: &str = "icons/win_min.svg";
 pub const ICON_WIN_CLOSE: &str = "icons/win_close.svg";
 /// Full-color brand icon (`assets/logo_icon.svg`) shown in Settings → About.
 pub const ICON_BRAND_LOGO: &str = "brand/logo_icon.svg";
+/// The same icon cropped to a square around its artwork, for small slots such as
+/// the titlebar, where the halo margins of the full canvas would shrink it.
+/// Derived from `ICON_BRAND_LOGO` when first requested; there is no file behind it.
+pub const ICON_BRAND_LOGO_SMALL: &str = "brand/logo_icon_small.svg";
+
+/// Root element of `assets/logo_icon.svg`, and the one swapped in for
+/// `ICON_BRAND_LOGO_SMALL`: a 960-unit square centred on the artwork.
+const BRAND_LOGO_ROOT: &str = concat!(
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1024\" height=\"1024\" ",
+    "viewBox=\"0 0 1024 1024\" role=\"img\" aria-labelledby=\"title desc\">"
+);
+const BRAND_LOGO_SMALL_ROOT: &str =
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"32 24 960 960\">";
 
 const ALL_ICONS: &[(&str, &[u8])] = &[
     (ICON_VIDEO, include_bytes!("../../assets/icons/video.svg")),
@@ -141,10 +154,7 @@ pub struct EmbeddedAssets;
 
 impl AssetSource for EmbeddedAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        Ok(ALL_ICONS
-            .iter()
-            .find(|(icon_path, _)| *icon_path == path)
-            .map(|(_, bytes)| Cow::Borrowed(*bytes)))
+        Ok(embedded_icon_bytes(path).map(Cow::Borrowed))
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
@@ -161,10 +171,31 @@ impl AssetSource for EmbeddedAssets {
 
 /// Returns the raw embedded SVG bytes for `path`, if registered.
 pub fn embedded_icon_bytes(path: &str) -> Option<&'static [u8]> {
+    if path == ICON_BRAND_LOGO_SMALL {
+        return Some(brand_logo_small_bytes());
+    }
     ALL_ICONS
         .iter()
         .find(|(icon_path, _)| *icon_path == path)
         .map(|(_, bytes)| *bytes)
+}
+
+/// `ICON_BRAND_LOGO` with only its root `<svg>` element replaced, so the canvas
+/// is the artwork instead of the full 1024 square. The artwork markup is shared
+/// verbatim with the full icon.
+fn brand_logo_small_bytes() -> &'static [u8] {
+    static BYTES: OnceLock<Vec<u8>> = OnceLock::new();
+    BYTES.get_or_init(|| {
+        let full = embedded_icon_bytes(ICON_BRAND_LOGO)
+            .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+            .unwrap_or_default();
+        match full.strip_prefix(BRAND_LOGO_ROOT) {
+            Some(body) => format!("{BRAND_LOGO_SMALL_ROOT}{body}"),
+            // Not the markup this crop was written for: show the full icon rather than nothing.
+            None => full,
+        }
+        .into_bytes()
+    })
 }
 
 /// Renders a crisp, theme-tinted Fluent UI SVG icon at `size_px`.
@@ -214,7 +245,12 @@ mod tests {
         // The artwork that goes through `color_svg_image` relies on gradients,
         // filters, and masks, so make sure GPUI's renderer accepts each file.
         let renderer = SvgRenderer::new(Arc::new(EmbeddedAssets));
-        for path in [ICON_BRAND_LOGO, ICON_RECORD_GLOW, ICON_REPLAY_GLOW] {
+        for path in [
+            ICON_BRAND_LOGO,
+            ICON_BRAND_LOGO_SMALL,
+            ICON_RECORD_GLOW,
+            ICON_REPLAY_GLOW,
+        ] {
             let bytes =
                 embedded_icon_bytes(path).unwrap_or_else(|| panic!("missing icon asset: {path}"));
             let parsed = renderer.parse_svg(bytes).expect("artwork parses");
@@ -226,5 +262,21 @@ mod tests {
                 .expect("artwork rasterizes");
             assert_eq!(image.size(0), size(DevicePixels(64), DevicePixels(64)));
         }
+    }
+
+    #[test]
+    fn small_brand_logo_is_the_full_icon_cropped_to_its_artwork() {
+        let full = std::str::from_utf8(embedded_icon_bytes(ICON_BRAND_LOGO).unwrap()).unwrap();
+        let body = full
+            .strip_prefix(BRAND_LOGO_ROOT)
+            .expect("assets/logo_icon.svg starts with the root element the crop replaces");
+        let small =
+            std::str::from_utf8(embedded_icon_bytes(ICON_BRAND_LOGO_SMALL).unwrap()).unwrap();
+        // Only the root element differs; the artwork markup is shared verbatim.
+        assert_eq!(small, format!("{BRAND_LOGO_SMALL_ROOT}{body}"));
+        assert!(EmbeddedAssets
+            .load(ICON_BRAND_LOGO_SMALL)
+            .unwrap()
+            .is_some());
     }
 }

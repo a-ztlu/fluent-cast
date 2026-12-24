@@ -1,20 +1,29 @@
-//! Custom 36px native Windows 11 Mica titlebar with optional Settings back button,
-//! draggable header region, and Minimize/Close caption controls (no Maximize).
-//! Titlebar text and icons smoothly dim when the window loses focus.
+//! Custom 36px native Windows 11 Mica titlebar with the brand icon, optional
+//! Settings back button, draggable header region, and Minimize/Close caption
+//! controls (no Maximize). Titlebar text and icons smoothly dim when the window
+//! loses focus.
 
 use gpui::{
     div, prelude::*, px, svg, Context, FontWeight, WindowControlArea,
 };
 
-use super::icons::{fluent_icon, ICON_CHEVRON_LEFT, ICON_VIDEO, ICON_WIN_CLOSE, ICON_WIN_MIN};
+use super::icons::{
+    color_svg_icon, fluent_icon, ICON_BRAND_LOGO_SMALL, ICON_CHEVRON_LEFT, ICON_WIN_CLOSE,
+    ICON_WIN_MIN,
+};
 use super::theme::FluentTheme;
 use super::{lerp_rgba, smoothstep, FluentCastApp, Page};
+
+/// Slot of the brand icon left of the title. The artwork fills about 86% of it;
+/// the rest is the icon's own margin around the glass panes.
+const TITLEBAR_LOGO_SIZE: f32 = 22.0;
 
 impl FluentCastApp {
     /// Seamless 36px Windows 11 Mica titlebar with Minimize & Close only (no Maximize).
     pub(super) fn render_titlebar(
         &self,
         t: FluentTheme,
+        scale_factor: f32,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let on_settings = self.page == Page::Settings;
@@ -66,19 +75,21 @@ impl FluentCastApp {
                             .flex()
                             .flex_row()
                             .items_center()
-                            .gap_2()
+                            // The logo carries its own margin, so the gap to the
+                            // title is a little tighter than the old 8px.
+                            .gap_1p5()
                             .window_control_area(WindowControlArea::Drag)
                             .when(!on_settings, |el| {
-                                el.child(
-                                    div()
-                                        .size(px(18.0))
-                                        .rounded_sm()
-                                        .bg(t.accent)
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(fluent_icon(ICON_VIDEO, 11.0, t.text_on_accent)),
-                                )
+                                el.child(color_svg_icon(
+                                    self.color_svg_image(
+                                        ICON_BRAND_LOGO_SMALL,
+                                        TITLEBAR_LOGO_SIZE,
+                                        scale_factor,
+                                        cx,
+                                    ),
+                                    ICON_BRAND_LOGO_SMALL,
+                                    TITLEBAR_LOGO_SIZE,
+                                ))
                             })
                             .child(
                                 div()

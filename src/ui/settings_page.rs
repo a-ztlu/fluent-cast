@@ -1197,7 +1197,6 @@ impl FluentCastApp {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .child(SectionHeading::new(s.about_title, t))
                     // Brand header: app icon above the two-tone wordmark
                     .child(
                         div()

@@ -896,7 +896,7 @@ impl Render for FluentCastApp {
                     }
                 }),
             )
-            .child(self.render_titlebar(t, cx))
+            .child(self.render_titlebar(t, window.scale_factor(), cx))
             // Keep focus tracking and keyboard handlers off the outer root so
             // Windows titlebar drag, Minimize, and Close hit-testing stay intact.
             .child(animated_body)
