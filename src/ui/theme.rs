@@ -36,6 +36,11 @@ pub struct FluentTheme {
     pub critical_bg: Rgba,
     pub flyout_bg: Rgba,
     pub flyout_border: Rgba,
+    /// WinUI 3 ToolTip surface: opaque stand-in for the in-app acrylic brush.
+    pub tooltip_bg: Rgba,
+    /// WinUI 3 `SurfaceStrokeColorFlyout` used by the ToolTip border.
+    pub tooltip_border: Rgba,
+    pub tooltip_text: Rgba,
 }
 
 impl FluentTheme {
@@ -84,6 +89,9 @@ impl FluentTheme {
             critical_bg: rgba(0x442726CC),
             flyout_bg: rgba(0x28282870),
             flyout_border: rgba(0xFFFFFF14),
+            tooltip_bg: rgba(0x2C2C2CFF),
+            tooltip_border: rgba(0x33000000),
+            tooltip_text: rgba(0xFFFFFFFF),
         }
     }
 
@@ -115,6 +123,9 @@ impl FluentTheme {
             critical_bg: rgba(0xFDE7E9FF),
             flyout_bg: rgba(0xF9F9F996),
             flyout_border: rgba(0x00000020),
+            tooltip_bg: rgba(0xF3F3F3FF),
+            tooltip_border: rgba(0x0F000000),
+            tooltip_text: rgba(0x000000E4),
         }
     }
 }

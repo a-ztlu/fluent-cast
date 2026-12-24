@@ -10,8 +10,9 @@ use std::time::Duration;
 
 use gpui::{
     canvas, div, ease_out_quint, point, prelude::*, px, size, Animation, AnimationExt as _,
-    AnyElement, Bounds, Context, FontWeight, PathPromptOptions, Pixels, Point, SharedString,
-    WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
+    AnyElement, Bounds, Context, ElementId, FontWeight, PathPromptOptions, Pixels, Point,
+    SharedString, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowKind,
+    WindowOptions,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -30,6 +31,7 @@ use crate::engine::EngineSnapshot;
 
 use super::components::{
     AudioMeterRow, ComboButton, InfoBar, SectionHeading, SettingsCard, ToggleSwitch,
+    TruncatingText,
 };
 use super::i18n::Strings;
 use super::icons::{
@@ -142,8 +144,9 @@ impl Render for DropdownPopupView {
                 let selected = *selected;
                 let action = *action;
                 let parent_for_click = parent.clone();
+                let item_id = SharedString::from(format!("{id}-opt-{idx}"));
                 div()
-                    .id(SharedString::from(format!("{id}-opt-{idx}")))
+                    .id(item_id.clone())
                     .cursor_pointer()
                     .h(px(32.0))
                     .px_2()
@@ -172,6 +175,8 @@ impl Render for DropdownPopupView {
                     )
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .text_sm()
                             .font_weight(if selected {
                                 FontWeight::MEDIUM
@@ -179,8 +184,12 @@ impl Render for DropdownPopupView {
                                 FontWeight::NORMAL
                             })
                             .text_color(t.text_primary)
-                            .whitespace_nowrap()
-                            .child(opt_label),
+                            .child(TruncatingText::new(
+                                (ElementId::from(item_id), "label"),
+                                opt_label,
+                                t,
+                                self.language,
+                            )),
                     )
                     .on_click(move |_, popup_window, cx| {
                         let _ = parent_for_click.update(cx, |this, cx| {
@@ -425,20 +434,22 @@ impl FluentCastApp {
                 ),
             )
             .child(
-                ComboButton::new(id, label, is_open, t).on_click(move |event, window, cx| {
-                    let _ = entity_for_toggle.update(cx, |this, cx| {
-                        this.open_or_toggle_dropdown(
-                            kind,
-                            id,
-                            items.clone(),
-                            event.position(),
-                            false,
-                            t,
-                            window,
-                            cx,
-                        );
-                    });
-                }),
+                ComboButton::new(id, label, is_open, t, self.engine.language()).on_click(
+                    move |event, window, cx| {
+                        let _ = entity_for_toggle.update(cx, |this, cx| {
+                            this.open_or_toggle_dropdown(
+                                kind,
+                                id,
+                                items.clone(),
+                                event.position(),
+                                false,
+                                t,
+                                window,
+                                cx,
+                            );
+                        });
+                    },
+                ),
             )
     }
 
@@ -807,13 +818,15 @@ impl FluentCastApp {
                                 cx,
                             )
                         },
-                    ))
+                    )
+                    .truncating_description(snap.language))
                     .child(SettingsCard::new(
                         ICON_DEVELOPER_BOARD,
                         s.hardware_encoder,
                         s.hardware_encoder_desc,
                         t,
                         div()
+                            .max_w(px(140.0))
                             .px_2p5()
                             .py_1()
                             .rounded_sm()
@@ -823,7 +836,12 @@ impl FluentCastApp {
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(t.accent)
-                            .child(s.encoder_label(snap.detected_encoder)),
+                            .child(TruncatingText::new(
+                                "encoder-badge",
+                                s.encoder_label(snap.detected_encoder),
+                                t,
+                                snap.language,
+                            )),
                     ))
                     .child(SettingsCard::new(
                         ICON_FOLDER,
@@ -889,7 +907,8 @@ impl FluentCastApp {
                                         open_folder_in_explorer(&output_dir_open);
                                     }),
                             ),
-                    )),
+                    )
+                    .truncating_description(snap.language))
             )
             // Section 4: Appearance (production WinUI 3 SettingsCards)
             .child(
@@ -1241,8 +1260,12 @@ impl FluentCastApp {
                                             .flex_1()
                                             .min_w_0()
                                             .text_color(t.text_tertiary)
-                                            .truncate()
-                                            .child(snap.output_dir.to_string_lossy().to_string()),
+                                            .child(TruncatingText::new(
+                                                "about-output-dir",
+                                                snap.output_dir.to_string_lossy().to_string(),
+                                                t,
+                                                snap.language,
+                                            )),
                                     )
                                     .child(
                                         div()

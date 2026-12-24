@@ -2,17 +2,177 @@
 //! `#[derive(IntoElement)]` and `RenderOnce`. Keeps per-frame element trees
 //! clean and avoids passing entity contexts into stateless visual controls.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{
-    div, prelude::*, px, relative, AnyElement, App, ClickEvent, Div, ElementId, FontWeight,
-    IntoElement, SharedString, Stateful, Window,
+    canvas, div, prelude::*, px, relative, AnyElement, App, ClickEvent, Context, Div, ElementId,
+    FontWeight, IntoElement, Pixels, Render, SharedString, Stateful, TextRun, Window,
 };
+
+use crate::engine::settings::Language;
 
 use super::i18n::Strings;
 use super::icons::{fluent_icon, ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, ICON_WIN_CLOSE};
 use super::theme::FluentTheme;
-use super::{lerp_rgba, smoothstep};
+use super::{lerp_rgba, smoothstep, ui_font};
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
+
+/// WinUI 3 `ToolTipMaxWidth`: widest a tooltip gets before its text wraps.
+const TOOLTIP_MAX_WIDTH: f32 = 320.0;
+/// WinUI 3 `ToolTipBorderPadding` is `9,6,9,8`, plus the 1px border.
+const TOOLTIP_PAD_X: f32 = 9.0;
+const TOOLTIP_PAD_TOP: f32 = 6.0;
+const TOOLTIP_PAD_BOTTOM: f32 = 8.0;
+/// Widest a `ComboButton` may grow. Past this its label ellipsizes so the
+/// card header and description keep their share of the 372px-wide window.
+const COMBO_BUTTON_MAX_WIDTH: f32 = 160.0;
+
+/// A tooltip is clamped inside its own window by GPUI, so in a narrow window
+/// (the dropdown popups) it has to stay narrower than WinUI's 320px cap.
+fn tooltip_max_width(viewport_width: f32) -> f32 {
+    TOOLTIP_MAX_WIDTH.min((viewport_width - 16.0).max(0.0))
+}
+
+/// Outer width of a tooltip whose text is `text_width` px on one line: hug the
+/// text, but let it wrap rather than grow past `max_width`.
+fn tooltip_width(text_width: f32, max_width: f32) -> f32 {
+    let frame = 2.0 * (TOOLTIP_PAD_X + 1.0);
+    (text_width + frame).min(max_width.max(frame))
+}
+
+/// GPUI's rule for ellipsized text: the line is only cut when it does not fit.
+fn overflows(text_width: f32, available_width: f32) -> bool {
+    text_width > available_width
+}
+
+/// Widest a line of `text` gets when shaped with `runs` and not wrapped.
+fn widest_line(text: SharedString, font_size: Pixels, runs: &[TextRun], window: &Window) -> f32 {
+    window
+        .text_system()
+        .shape_text(text, font_size, runs, None, None)
+        .map(|lines| lines.iter().map(|line| f32::from(line.width())).fold(0.0, f32::max))
+        .unwrap_or(0.0)
+}
+
+/// Width of `text` as a single line under the style GPUI is about to draw it
+/// with, which is the same width GPUI compares against when truncating.
+fn styled_line_width(text: SharedString, window: &Window) -> f32 {
+    let style = window.text_style();
+    let font_size = style.font_size.to_pixels(window.rem_size());
+    let runs = [style.to_run(text.len())];
+    widest_line(text, font_size, &runs, window)
+}
+
+/// WinUI 3 ToolTip: 12px primary text on an opaque stand-in for the in-app
+/// acrylic surface, 1px flyout stroke, 4px radius, wrapping at 320px.
+struct FluentTooltip {
+    text: SharedString,
+    theme: FluentTheme,
+    language: Language,
+}
+
+impl Render for FluentTooltip {
+    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        // A tooltip is laid out as its own root, so it inherits neither the
+        // app font nor a wrap width: measure the line and size the box to it.
+        let runs = [TextRun {
+            len: self.text.len(),
+            font: ui_font(self.language),
+            ..TextRun::default()
+        }];
+        let text_width = widest_line(self.text.clone(), px(12.0), &runs, window);
+        let max_width = tooltip_max_width(f32::from(window.viewport_size().width));
+        div()
+            .w(px(tooltip_width(text_width, max_width)))
+            .font(ui_font(self.language))
+            .text_xs()
+            .text_color(self.theme.tooltip_text)
+            .pt(px(TOOLTIP_PAD_TOP))
+            .pb(px(TOOLTIP_PAD_BOTTOM))
+            .px(px(TOOLTIP_PAD_X))
+            .rounded(px(4.0))
+            .bg(self.theme.tooltip_bg)
+            .border_1()
+            .border_color(self.theme.tooltip_border)
+            .shadow_lg()
+            .child(self.text.clone())
+    }
+}
+
+/// Zero-size stand-in so a label that fits never shows a tooltip.
+struct NoTooltip;
+
+impl Render for NoTooltip {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+/// Single-line text that ellipsizes when it does not fit and reveals the full
+/// value in a Fluent tooltip only when something was actually cut off.
+/// Inherits the surrounding text style (font, size, weight, color).
+#[derive(IntoElement)]
+pub struct TruncatingText {
+    id: ElementId,
+    text: SharedString,
+    theme: FluentTheme,
+    language: Language,
+}
+
+impl TruncatingText {
+    pub fn new(
+        id: impl Into<ElementId>,
+        text: impl Into<SharedString>,
+        theme: FluentTheme,
+        language: Language,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            text: text.into(),
+            theme,
+            language,
+        }
+    }
+}
+
+impl RenderOnce for TruncatingText {
+    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        // Filled during prepaint with whether the laid-out line was cut off.
+        let is_truncated = Rc::new(Cell::new(false));
+        let probe = Rc::clone(&is_truncated);
+        let probe_text = self.text.clone();
+        let (text, theme, language) = (self.text, self.theme, self.language);
+        div()
+            .id(self.id)
+            .relative()
+            .min_w_0()
+            .truncate()
+            .child(text.clone())
+            .child(div().absolute().inset_0().child(canvas(
+                move |bounds, window, _| {
+                    let width = styled_line_width(probe_text, window);
+                    probe.set(overflows(width, f32::from(bounds.size.width)));
+                },
+                |_, _, _, _| {},
+            )))
+            .tooltip(move |_, cx| {
+                // The builder runs after the hover delay, so the probe already
+                // holds the value from the last painted frame.
+                if is_truncated.get() {
+                    cx.new(|_| FluentTooltip {
+                        text: text.clone(),
+                        theme,
+                        language,
+                    })
+                    .into()
+                } else {
+                    cx.new(|_| NoTooltip).into()
+                }
+            })
+    }
+}
 
 #[derive(IntoElement)]
 pub struct SectionHeading {
@@ -38,6 +198,8 @@ impl RenderOnce for SectionHeading {
 }
 
 /// Production WinUI 3 `SettingsCard` with bare 20px Fluent outline icon.
+/// Like WinUI, the header and description wrap and the icon, text block, and
+/// trailing control stay vertically centered as the card grows.
 #[derive(IntoElement)]
 pub struct SettingsCard {
     icon_path: &'static str,
@@ -45,6 +207,9 @@ pub struct SettingsCard {
     description: SharedString,
     theme: FluentTheme,
     control: AnyElement,
+    /// Set (with the UI language) when the description is a single-line value
+    /// such as a path or monitor name and should ellipsize instead of wrap.
+    truncating_description: Option<Language>,
 }
 
 impl SettingsCard {
@@ -61,13 +226,31 @@ impl SettingsCard {
             description: description.into(),
             theme,
             control: control.into_any_element(),
+            truncating_description: None,
         }
+    }
+
+    /// Keeps the description on one line with an ellipsis and shows the full
+    /// value in a tooltip when it is cut off.
+    pub fn truncating_description(mut self, language: Language) -> Self {
+        self.truncating_description = Some(language);
+        self
     }
 }
 
 impl RenderOnce for SettingsCard {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let t = self.theme;
+        let description: AnyElement = match self.truncating_description {
+            Some(language) => TruncatingText::new(
+                (ElementId::from(self.title), "description"),
+                self.description,
+                t,
+                language,
+            )
+            .into_any_element(),
+            None => self.description.into_any_element(),
+        };
         div()
             .flex()
             .flex_row()
@@ -84,6 +267,7 @@ impl RenderOnce for SettingsCard {
             .child(
                 div()
                     .flex_1()
+                    .min_w_0()
                     .overflow_hidden()
                     .flex()
                     .flex_row()
@@ -93,6 +277,7 @@ impl RenderOnce for SettingsCard {
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .overflow_hidden()
                             .flex()
                             .flex_col()
@@ -108,8 +293,7 @@ impl RenderOnce for SettingsCard {
                                 div()
                                     .text_xs()
                                     .text_color(t.text_secondary)
-                                    .truncate()
-                                    .child(self.description),
+                                    .child(description),
                             ),
                     ),
             )
@@ -212,6 +396,7 @@ pub struct ComboButton {
     label: SharedString,
     is_open: bool,
     theme: FluentTheme,
+    language: Language,
     on_click: Option<ClickHandler>,
 }
 
@@ -221,12 +406,14 @@ impl ComboButton {
         label: impl Into<SharedString>,
         is_open: bool,
         theme: FluentTheme,
+        language: Language,
     ) -> Self {
         Self {
             id: id.into(),
             label: label.into(),
             is_open,
             theme,
+            language,
             on_click: None,
         }
     }
@@ -243,9 +430,11 @@ impl ComboButton {
 impl RenderOnce for ComboButton {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let t = self.theme;
+        let label_id = (self.id.clone(), "label");
         div()
             .id(self.id)
             .cursor_pointer()
+            .max_w(px(COMBO_BUTTON_MAX_WIDTH))
             .px_3()
             .py_1p5()
             .rounded_sm()
@@ -268,8 +457,8 @@ impl RenderOnce for ComboButton {
             .text_xs()
             .font_weight(FontWeight::MEDIUM)
             .text_color(t.text_primary)
-            .child(self.label)
-            .child(fluent_icon(
+            .child(TruncatingText::new(label_id, self.label, t, self.language))
+            .child(div().flex_shrink_0().child(fluent_icon(
                 if self.is_open {
                     ICON_CHEVRON_UP
                 } else {
@@ -277,7 +466,7 @@ impl RenderOnce for ComboButton {
                 },
                 12.0,
                 t.text_secondary,
-            ))
+            )))
             .when_some(self.on_click, |el, handler| {
                 el.on_click(move |event, window, cx| handler(event, window, cx))
             })
@@ -542,5 +731,38 @@ impl RenderOnce for InfoBar {
                         .on_click(move |event, window, cx| handler(event, window, cx)),
                 )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tooltip_hugs_short_text_and_wraps_long_text() {
+        // 100px of text inside the 20px padding + border frame.
+        assert!((tooltip_width(100.0, 320.0) - 120.0).abs() < 0.01);
+        // Long text stops at the cap and wraps inside it instead.
+        assert!((tooltip_width(600.0, 320.0) - 320.0).abs() < 0.01);
+        // Exactly at the cap still fits on one line.
+        assert!((tooltip_width(300.0, 320.0) - 320.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn tooltip_stays_inside_its_window_and_frame() {
+        // A narrow window (the dropdown popups) tightens WinUI's 320px cap.
+        assert!((tooltip_max_width(240.0) - 224.0).abs() < 0.01);
+        assert!((tooltip_width(600.0, tooltip_max_width(240.0)) - 224.0).abs() < 0.01);
+        assert!((tooltip_max_width(1920.0) - 320.0).abs() < 0.01);
+        assert!((tooltip_max_width(8.0) - 0.0).abs() < 0.01);
+        // Never narrower than its own frame, even in a tiny window.
+        assert!((tooltip_width(100.0, 0.0) - 20.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn text_is_cut_only_when_it_does_not_fit() {
+        assert!(!overflows(80.0, 80.0));
+        assert!(!overflows(79.5, 80.0));
+        assert!(overflows(80.5, 80.0));
     }
 }
