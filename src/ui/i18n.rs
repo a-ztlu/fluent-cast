@@ -8,6 +8,12 @@ use crate::engine::hotkeys::{HotkeyBinding, HotkeySlot};
 use crate::engine::settings::{Language, ThemeMode};
 use crate::engine::{format_bytes, ClipKind, StatusEvent};
 
+/// Brand wordmark split in two for the Settings → About header: `Fluent`
+/// takes the primary text color and `Cast` the accent. A brand name, so it
+/// is not localized.
+pub const WORDMARK_FLUENT: &str = "Fluent";
+pub const WORDMARK_CAST: &str = "Cast";
+
 pub struct Strings {
     // Main page
     pub ready: &'static str,
@@ -21,6 +27,9 @@ pub struct Strings {
     pub clip_missing_refreshed: &'static str,
     pub open_folder: &'static str,
     pub about_title: &'static str,
+    pub about_github: &'static str,
+    pub about_github_desc: &'static str,
+    pub about_version: &'static str,
     pub open: &'static str,
     pub change: &'static str,
     // Settings header & sections
@@ -98,6 +107,9 @@ pub const EN: Strings = Strings {
     clip_missing_refreshed: "Clip was moved or deleted — list refreshed",
     open_folder: "Open folder",
     about_title: "About Fluent Cast",
+    about_github: "GitHub",
+    about_github_desc: "github.com/a-ztlu/fluent-cast",
+    about_version: "Version",
     open: "Open",
     change: "Change",
     settings: "Settings",
@@ -169,6 +181,9 @@ pub const ZH_CN: Strings = Strings {
     clip_missing_refreshed: "视频已被移动或删除，已刷新列表",
     open_folder: "打开目录",
     about_title: "关于 Fluent Cast",
+    about_github: "GitHub",
+    about_github_desc: "github.com/a-ztlu/fluent-cast",
+    about_version: "版本",
     open: "打开",
     change: "更改",
     settings: "设置",
@@ -319,14 +334,6 @@ impl Strings {
             format!("回放就绪 • {buffered_secs:.0}s / {duration_secs}s")
         } else {
             format!("Replay Armed • {buffered_secs:.0}s / {duration_secs}s")
-        }
-    }
-
-    pub fn info_hotkeys_summary(&self, open: &str, replay: &str, rec: &str, save: &str) -> String {
-        if self.is_zh {
-            format!("{open} 窗口  •  {replay} 回放  •  {rec} 录制  •  {save} 保存")
-        } else {
-            format!("{open} App  •  {replay} Replay  •  {rec} Rec  •  {save} Save")
         }
     }
 
@@ -679,9 +686,10 @@ mod tests {
         assert_eq!(en.replay_tile_desc(30), "Save last 30 seconds");
         assert_eq!(zh.replay_tile_desc(30), "保存最近 30 秒");
         assert!(zh.save_replay_bar(12.0, "Alt+F10").contains("保存回放"));
-        assert!(zh
-            .info_hotkeys_summary("Alt+Z", "Alt+F8", "Alt+F9", "Alt+F10")
-            .contains("窗口"));
+        assert_eq!(en.about_github_desc, zh.about_github_desc);
+        assert_eq!(en.about_version, "Version");
+        assert_eq!(zh.about_version, "版本");
+        assert_eq!((WORDMARK_FLUENT, WORDMARK_CAST), ("Fluent", "Cast"));
         assert!(zh.press_hotkey_status(HotkeySlot::OpenApp).contains("显示 / 隐藏窗口"));
         assert_eq!(en.encoder_label(None), "Detecting...");
         assert_eq!(zh.encoder_label(None), "检测中...");

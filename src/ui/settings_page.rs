@@ -33,19 +33,25 @@ use super::components::{
     AudioMeterRow, ComboButton, InfoBar, SectionHeading, SettingsCard, ToggleSwitch,
     TruncatingText,
 };
-use super::i18n::Strings;
+use super::i18n::{Strings, WORDMARK_CAST, WORDMARK_FLUENT};
 use super::icons::{
-    fluent_icon, ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, ICON_DARK_THEME, ICON_DESKTOP,
-    ICON_DEVELOPER_BOARD, ICON_FOLDER, ICON_GLOBE, ICON_INFO, ICON_KEYBOARD, ICON_MIC,
-    ICON_OPTIONS, ICON_SAVE, ICON_SPEAKER, ICON_TOP_SPEED,
+    color_svg_icon, fluent_icon, ICON_BRAND_LOGO, ICON_CHEVRON_DOWN, ICON_CHEVRON_UP,
+    ICON_DARK_THEME, ICON_DESKTOP, ICON_DEVELOPER_BOARD, ICON_FOLDER, ICON_GITHUB, ICON_GLOBE,
+    ICON_INFO, ICON_KEYBOARD, ICON_MIC, ICON_OPTIONS, ICON_SAVE, ICON_SPEAKER, ICON_TOP_SPEED,
 };
 use super::theme::FluentTheme;
 use super::{
-    open_folder_in_explorer, ui_font, FluentCastApp, HotkeyConflictNotice, OpenDropdown,
-    REPLAY_STOPS,
+    open_folder_in_explorer, open_url_in_browser, ui_font, FluentCastApp, HotkeyConflictNotice,
+    OpenDropdown, GITHUB_REPO_URL, REPLAY_STOPS,
 };
 
 static POPUP_PREV_WNDPROC: AtomicIsize = AtomicIsize::new(0);
+
+/// Brand icon in the About header. Its canvas keeps the soft halo around the
+/// glass panes, so the artwork itself fills about three quarters of it.
+const ABOUT_LOGO_SIZE: f32 = 160.0;
+/// Font size of the bold "Fluent Cast" wordmark under the icon.
+const ABOUT_WORDMARK_SIZE: f32 = 32.0;
 
 unsafe extern "system" fn popup_noactivate_wndproc(
     hwnd: HWND,
@@ -458,6 +464,7 @@ impl FluentCastApp {
         &self,
         snap: &EngineSnapshot,
         t: FluentTheme,
+        scale_factor: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = Strings::for_language(snap.language);
@@ -469,7 +476,6 @@ impl FluentCastApp {
             .map(|m| format!("{} ({}×{})", m.name, m.width, m.height))
             .unwrap_or_else(|| s.primary_display.into());
         let output_dir_open = Arc::clone(&snap.output_dir);
-        let about_open_dir = Arc::clone(&snap.output_dir);
         let output_dir_display = snap.output_dir.to_string_lossy().to_string();
         let folder_prompt = s.select_output_folder_prompt;
 
@@ -1192,99 +1198,59 @@ impl FluentCastApp {
                     .flex_col()
                     .gap_1()
                     .child(SectionHeading::new(s.about_title, t))
+                    // Brand header: app icon above the two-tone wordmark
                     .child(
                         div()
-                            .p_3()
-                            .rounded_md()
-                            .bg(t.card_bg)
-                            .border_1()
-                            .border_color(t.card_border)
+                            .pt_1()
+                            .pb_4()
                             .flex()
                             .flex_col()
-                            .gap_1p5()
-                            .text_xs()
+                            .items_center()
+                            .child(color_svg_icon(
+                                self.color_svg_image(
+                                    ICON_BRAND_LOGO,
+                                    ABOUT_LOGO_SIZE,
+                                    scale_factor,
+                                    cx,
+                                ),
+                                ICON_BRAND_LOGO,
+                                ABOUT_LOGO_SIZE,
+                            ))
                             .child(
+                                // The logo canvas ends in the soft halo, so the
+                                // wordmark follows directly under the artwork.
                                 div()
                                     .flex()
                                     .flex_row()
-                                    .items_center()
-                                    .justify_between()
                                     .gap_2()
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .flex_row()
-                                            .items_center()
-                                            .gap_2()
-                                            .child(fluent_icon(ICON_INFO, 16.0, t.accent))
-                                            .child(
-                                                div()
-                                                    .text_sm()
-                                                    .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(t.text_primary)
-                                                    .child(format!(
-                                                        "Fluent Cast v{}",
-                                                        env!("CARGO_PKG_VERSION")
-                                                    )),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_color(t.accent)
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .child(s.encoder_label(snap.detected_encoder)),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .text_color(t.text_secondary)
-                                    .child(s.info_hotkeys_summary(
-                                        &snap.hotkeys.open_app.display_label(),
-                                        &snap.hotkeys.toggle_replay.display_label(),
-                                        &snap.hotkeys.toggle_recording.display_label(),
-                                        &snap.hotkeys.save_replay.display_label(),
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_2()
-                                    .pt_1p5()
-                                    .border_t_1()
-                                    .border_color(t.divider)
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .text_color(t.text_tertiary)
-                                            .child(TruncatingText::new(
-                                                "about-output-dir",
-                                                snap.output_dir.to_string_lossy().to_string(),
-                                                t,
-                                                snap.language,
-                                            )),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("about-open-folder")
-                                            .cursor_pointer()
-                                            .px_2()
-                                            .py_0p5()
-                                            .rounded_sm()
-                                            .bg(t.control_bg)
-                                            .border_1()
-                                            .border_color(t.control_border)
-                                            .hover(|s| s.bg(t.control_bg_hover))
-                                            .text_color(t.text_primary)
-                                            .child(s.open)
-                                            .on_click(move |_, _, _| {
-                                                open_folder_in_explorer(&about_open_dir);
-                                            }),
-                                    ),
+                                    .text_size(px(ABOUT_WORDMARK_SIZE))
+                                    .line_height(px(40.0))
+                                    .font_weight(FontWeight::BOLD)
+                                    .whitespace_nowrap()
+                                    .child(div().text_color(t.text_primary).child(WORDMARK_FLUENT))
+                                    .child(div().text_color(t.accent).child(WORDMARK_CAST)),
                             ),
+                    )
+                    .child(
+                        SettingsCard::informational(
+                            ICON_GITHUB,
+                            s.about_github,
+                            s.about_github_desc,
+                            t,
+                        )
+                        .truncating_description(snap.language)
+                        .on_click("about-github", |_, _, _| {
+                            open_url_in_browser(GITHUB_REPO_URL);
+                        }),
+                    )
+                    .child(
+                        SettingsCard::informational(
+                            ICON_INFO,
+                            s.about_version,
+                            env!("CARGO_PKG_VERSION"),
+                            t,
+                        )
+                        .truncating_description(snap.language),
                     ),
             )
             .into_any_element()

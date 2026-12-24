@@ -854,7 +854,7 @@ impl Render for FluentCastApp {
             Page::Main => {
                 self.render_main_page(&snap, viewport_height, window.scale_factor(), t, cx)
             }
-            Page::Settings => self.render_settings_page(&snap, t, cx),
+            Page::Settings => self.render_settings_page(&snap, t, window.scale_factor(), cx),
         };
 
         let body_container = div()
@@ -1068,12 +1068,25 @@ pub(super) fn visible_recent_clip_slots(
     rows * 2
 }
 
-pub(super) fn open_file_default_app(path: &Path) {
+/// Project repository, linked from Settings → About.
+pub(super) const GITHUB_REPO_URL: &str = "https://github.com/a-ztlu/fluent-cast";
+
+/// Hands `target` to the shell, which opens it with its default app: a file
+/// with the associated program, a URL in the default browser.
+fn open_with_default_app(target: impl AsRef<std::ffi::OsStr>) {
     let _ = Command::new("cmd")
         .creation_flags(CREATE_NO_WINDOW)
         .args(["/C", "start", ""])
-        .arg(path)
+        .arg(target)
         .spawn();
+}
+
+pub(super) fn open_file_default_app(path: &Path) {
+    open_with_default_app(path);
+}
+
+pub(super) fn open_url_in_browser(url: &str) {
+    open_with_default_app(url);
 }
 
 fn explorer_select_raw_arg(path: &Path) -> String {

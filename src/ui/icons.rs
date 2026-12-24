@@ -1,8 +1,8 @@
 //! Embedded SVG icon registry (`EmbeddedAssets`) implementing GPUI's
-//! `AssetSource`. Bundles 27 embedded SVG icons (official MIT-licensed
-//! Microsoft Fluent UI System Icons, crisp titlebar glyphs, and full-color
-//! hero tile artwork) directly into the executable and provides the
-//! `fluent_icon` and `color_svg_icon` rendering helpers.
+//! `AssetSource`. Bundles 29 embedded SVG icons (official MIT-licensed
+//! Microsoft Fluent UI System Icons, crisp titlebar glyphs, the GitHub mark,
+//! and full-color hero and brand artwork) directly into the executable and
+//! provides the `fluent_icon` and `color_svg_icon` rendering helpers.
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -31,6 +31,7 @@ pub const ICON_DARK_THEME: &str = "icons/dark_theme.svg";
 pub const ICON_SETTINGS: &str = "icons/settings.svg";
 pub const ICON_INFO: &str = "icons/info.svg";
 pub const ICON_GLOBE: &str = "icons/globe.svg";
+pub const ICON_GITHUB: &str = "icons/github.svg";
 pub const ICON_KEYBOARD: &str = "icons/keyboard.svg";
 pub const ICON_CHEVRON_DOWN: &str = "icons/chevron_down.svg";
 pub const ICON_CHEVRON_UP: &str = "icons/chevron_up.svg";
@@ -40,6 +41,8 @@ pub const ICON_RECORD_GLOW: &str = "icons/record_glow.svg";
 pub const ICON_REPLAY_GLOW: &str = "icons/app_icon.svg";
 pub const ICON_WIN_MIN: &str = "icons/win_min.svg";
 pub const ICON_WIN_CLOSE: &str = "icons/win_close.svg";
+/// Full-color brand icon (`assets/logo_icon.svg`) shown in Settings → About.
+pub const ICON_BRAND_LOGO: &str = "brand/logo_icon.svg";
 
 const ALL_ICONS: &[(&str, &[u8])] = &[
     (ICON_VIDEO, include_bytes!("../../assets/icons/video.svg")),
@@ -90,6 +93,7 @@ const ALL_ICONS: &[(&str, &[u8])] = &[
     ),
     (ICON_INFO, include_bytes!("../../assets/icons/info.svg")),
     (ICON_GLOBE, include_bytes!("../../assets/icons/globe.svg")),
+    (ICON_GITHUB, include_bytes!("../../assets/icons/github.svg")),
     (
         ICON_KEYBOARD,
         include_bytes!("../../assets/icons/keyboard.svg"),
@@ -125,6 +129,10 @@ const ALL_ICONS: &[(&str, &[u8])] = &[
     (
         ICON_WIN_CLOSE,
         include_bytes!("../../assets/icons/win_close.svg"),
+    ),
+    (
+        ICON_BRAND_LOGO,
+        include_bytes!("../../assets/logo_icon.svg"),
     ),
 ];
 
@@ -183,11 +191,12 @@ pub fn color_svg_icon(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::{size, DevicePixels, SvgRenderer, SvgSize};
 
     #[test]
     fn all_embedded_svg_icons_load_valid_xml() {
         let assets = EmbeddedAssets;
-        assert_eq!(ALL_ICONS.len(), 27);
+        assert_eq!(ALL_ICONS.len(), 29);
         for (path, _) in ALL_ICONS {
             let bytes = assets
                 .load(path)
@@ -197,6 +206,25 @@ mod tests {
             assert!(text.contains("<svg"), "missing <svg in {path}");
             assert!(text.contains("</svg>"), "missing </svg> in {path}");
         }
-        assert_eq!(assets.list("icons").expect("list ok").len(), 27);
+        assert_eq!(assets.list("icons").expect("list ok").len(), 29);
+    }
+
+    #[test]
+    fn full_color_artwork_parses_and_rasterizes() {
+        // The artwork that goes through `color_svg_image` relies on gradients,
+        // filters, and masks, so make sure GPUI's renderer accepts each file.
+        let renderer = SvgRenderer::new(Arc::new(EmbeddedAssets));
+        for path in [ICON_BRAND_LOGO, ICON_RECORD_GLOW, ICON_REPLAY_GLOW] {
+            let bytes =
+                embedded_icon_bytes(path).unwrap_or_else(|| panic!("missing icon asset: {path}"));
+            let parsed = renderer.parse_svg(bytes).expect("artwork parses");
+            let image = renderer
+                .render_parsed(
+                    &parsed,
+                    SvgSize::ExactSize(size(DevicePixels(64), DevicePixels(64))),
+                )
+                .expect("artwork rasterizes");
+            assert_eq!(image.size(0), size(DevicePixels(64), DevicePixels(64)));
+        }
     }
 }

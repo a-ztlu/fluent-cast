@@ -13,7 +13,9 @@ use gpui::{
 use crate::engine::settings::Language;
 
 use super::i18n::Strings;
-use super::icons::{fluent_icon, ICON_CHEVRON_DOWN, ICON_CHEVRON_UP, ICON_WIN_CLOSE};
+use super::icons::{
+    fluent_icon, ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_CHEVRON_UP, ICON_WIN_CLOSE,
+};
 use super::theme::FluentTheme;
 use super::{lerp_rgba, smoothstep, ui_font};
 
@@ -28,6 +30,11 @@ const TOOLTIP_PAD_BOTTOM: f32 = 8.0;
 /// Widest a `ComboButton` may grow. Past this its label ellipsizes so the
 /// card header and description keep their share of the 372px-wide window.
 const COMBO_BUTTON_MAX_WIDTH: f32 = 160.0;
+/// WinUI 3 `SettingsCardActionIconMaxSize` and the extra left margin of
+/// `SettingsCardActionIconMargin` (`14`) beyond the card's 12px gap, for the
+/// chevron of a clickable card.
+const ACTION_ICON_SIZE: f32 = 13.0;
+const ACTION_ICON_EXTRA_MARGIN: f32 = 2.0;
 
 /// A tooltip is clamped inside its own window by GPUI, so in a narrow window
 /// (the dropdown popups) it has to stay narrower than WinUI's 320px cap.
@@ -206,10 +213,14 @@ pub struct SettingsCard {
     title: &'static str,
     description: SharedString,
     theme: FluentTheme,
-    control: AnyElement,
+    /// Trailing control; `None` when the card has none (WinUI 3 collapses an
+    /// empty `Content`).
+    control: Option<AnyElement>,
     /// Set (with the UI language) when the description is a single-line value
     /// such as a path or monitor name and should ellipsize instead of wrap.
     truncating_description: Option<Language>,
+    /// WinUI 3 `IsClickEnabled`: the element id taking the click and its handler.
+    on_click: Option<(ElementId, ClickHandler)>,
 }
 
 impl SettingsCard {
@@ -225,8 +236,23 @@ impl SettingsCard {
             title,
             description: description.into(),
             theme,
-            control: control.into_any_element(),
+            control: Some(control.into_any_element()),
             truncating_description: None,
+            on_click: None,
+        }
+    }
+
+    /// Card with a header and description only, like a WinUI 3 `SettingsCard`
+    /// whose `Content` is empty.
+    pub fn informational(
+        icon_path: &'static str,
+        title: &'static str,
+        description: impl Into<SharedString>,
+        theme: FluentTheme,
+    ) -> Self {
+        Self {
+            control: None,
+            ..Self::new(icon_path, title, description, theme, div())
         }
     }
 
@@ -234,6 +260,17 @@ impl SettingsCard {
     /// value in a tooltip when it is cut off.
     pub fn truncating_description(mut self, language: Language) -> Self {
         self.truncating_description = Some(language);
+        self
+    }
+
+    /// Makes the whole card clickable like a WinUI 3 `SettingsCard` with
+    /// `IsClickEnabled` set, which shows an action chevron on the right.
+    pub fn on_click(
+        mut self,
+        id: impl Into<ElementId>,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_click = Some((id.into(), Box::new(handler)));
         self
     }
 }
@@ -251,7 +288,7 @@ impl RenderOnce for SettingsCard {
             .into_any_element(),
             None => self.description.into_any_element(),
         };
-        div()
+        let card = div()
             .flex()
             .flex_row()
             .items_center()
@@ -297,7 +334,26 @@ impl RenderOnce for SettingsCard {
                             ),
                     ),
             )
-            .child(self.control)
+            .children(self.control);
+        match self.on_click {
+            Some((id, handler)) => card
+                // WinUI 3 action icon: after the content column, in the primary text color.
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .ml(px(ACTION_ICON_EXTRA_MARGIN))
+                        .child(fluent_icon(
+                            ICON_CHEVRON_RIGHT,
+                            ACTION_ICON_SIZE,
+                            t.text_primary,
+                        )),
+                )
+                .id(id)
+                .cursor_pointer()
+                .on_click(move |event, window, cx| handler(event, window, cx))
+                .into_any_element(),
+            None => card.into_any_element(),
+        }
     }
 }
 
