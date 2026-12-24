@@ -579,14 +579,14 @@ impl FluentCastApp {
                                                             .items_center()
                                                             .relative()
                                                             .top(px(
-                                                                if self.recent_clips_expanded {
+                                                                if snap.recent_clips_expanded {
                                                                     -0.5
                                                                 } else {
                                                                     0.5
                                                                 },
                                                             ))
                                                             .child(fluent_icon(
-                                                                if self.recent_clips_expanded {
+                                                                if snap.recent_clips_expanded {
                                                                     ICON_CHEVRON_DOWN
                                                                 } else {
                                                                     ICON_CHEVRON_UP
@@ -636,17 +636,12 @@ impl FluentCastApp {
                                                     }),
                                             )
                                             .on_click(cx.listener(|this, _, window, cx| {
-                                                this.recent_clips_expanded =
-                                                    !this.recent_clips_expanded;
-                                                if this.recent_clips_expanded {
-                                                    this.recent_anim_seq =
-                                                        this.recent_anim_seq.wrapping_add(1);
-                                                }
+                                                this.set_recent_clips_expanded(!this.engine.recent_clips_expanded());
                                                 this.sync_window_size(window);
                                                 cx.notify();
                                             })),
                                     )
-                                    .when(self.recent_clips_expanded, |el| {
+                                    .when(snap.recent_clips_expanded, |el| {
                                         if snap.recent_clips.is_empty() {
                                             let open_dir_1 = Arc::clone(&snap.output_dir);
                                             let open_dir_2 = Arc::clone(&snap.output_dir);

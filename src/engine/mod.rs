@@ -201,6 +201,7 @@ pub struct EngineSnapshot {
     pub language: Language,
     pub show_save_banner: bool,
     pub suppress_hotkey_conflict_banner: bool,
+    pub recent_clips_expanded: bool,
     pub hotkeys: HotkeyConfig,
     pub detected_encoder: Option<HardwareEncoder>,
     pub recent_clips: Arc<[SavedClip]>,
@@ -417,6 +418,7 @@ pub struct RecorderEngine {
     language: Language,
     show_save_banner: bool,
     suppress_hotkey_conflict_banner: bool,
+    recent_clips_expanded: bool,
     output_dir: Arc<PathBuf>,
     hotkeys: HotkeyConfig,
     is_recording: bool,
@@ -476,6 +478,7 @@ impl RecorderEngine {
             language: saved.language,
             show_save_banner: saved.show_save_banner,
             suppress_hotkey_conflict_banner: saved.suppress_hotkey_conflict_banner,
+            recent_clips_expanded: saved.recent_clips_expanded,
             output_dir,
             hotkeys: saved.hotkeys,
             is_recording: false,
@@ -563,6 +566,10 @@ impl RecorderEngine {
         self.suppress_hotkey_conflict_banner
     }
 
+    pub fn recent_clips_expanded(&self) -> bool {
+        self.recent_clips_expanded
+    }
+
     pub fn take_saved_events(&self) -> Vec<ClipSavedEvent> {
         self.shared
             .saved_events
@@ -631,6 +638,7 @@ impl RecorderEngine {
             language: self.language,
             show_save_banner: self.show_save_banner,
             suppress_hotkey_conflict_banner: self.suppress_hotkey_conflict_banner,
+            recent_clips_expanded: self.recent_clips_expanded,
             hotkeys: self.hotkeys.clone(),
             detected_encoder: self.detected_encoder,
             recent_clips,
@@ -920,6 +928,12 @@ impl RecorderEngine {
         self.save_settings();
     }
 
+    /// Persists the Main page Recent Clips expanded/collapsed state.
+    pub fn set_recent_clips_expanded(&mut self, expanded: bool) {
+        self.recent_clips_expanded = expanded;
+        self.save_settings();
+    }
+
     pub fn set_audio_source(&mut self, source: AudioSource) {
         self.audio_source = source;
         self.audio.set_source(source);
@@ -1158,6 +1172,7 @@ impl RecorderEngine {
             language: self.language,
             show_save_banner: self.show_save_banner,
             suppress_hotkey_conflict_banner: self.suppress_hotkey_conflict_banner,
+            recent_clips_expanded: self.recent_clips_expanded,
             output_dir: Some((*self.output_dir).clone()),
             hotkeys: self.hotkeys.clone(),
             cached_encoder: self.detected_encoder,

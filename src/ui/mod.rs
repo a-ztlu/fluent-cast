@@ -109,7 +109,6 @@ pub struct FluentCastApp {
     pub(super) hotkey_banner_dismissed: bool,
     pub(super) hotkey_infobar_anim_seq: u64,
     pub(super) page: Page,
-    pub(super) recent_clips_expanded: bool,
     pub(super) audio_test_expanded: bool,
     pub(super) open_dropdown: Option<OpenDropdown>,
     pub(super) dropdown_window: Option<AnyWindowHandle>,
@@ -213,12 +212,11 @@ impl FluentCastApp {
                 notify = true;
             }
             if this.page == Page::Main
-                && !this.recent_clips_expanded
+                && !this.engine.recent_clips_expanded()
                 && should_auto_expand_recent_clips(this.collapsed_main_height(), prev_h, current_h)
             {
-                this.recent_clips_expanded = true;
-                this.recent_anim_seq = this.recent_anim_seq.wrapping_add(1);
                 this.last_window_height = current_h;
+                this.set_recent_clips_expanded(true);
                 notify = true;
             }
             if notify {
@@ -368,7 +366,7 @@ impl FluentCastApp {
             0.0
         };
 
-        let app = Self {
+        let mut app = Self {
             engine,
             hotkeys,
             hwnd_raw,
@@ -380,7 +378,6 @@ impl FluentCastApp {
             hotkey_banner_dismissed: false,
             hotkey_infobar_anim_seq: 0,
             page: Page::Main,
-            recent_clips_expanded: true,
             audio_test_expanded: true,
             open_dropdown: None,
             dropdown_window: None,
@@ -423,7 +420,9 @@ impl FluentCastApp {
             _probe_task: probe_task,
             _poll_task: poll_task,
         };
-        crate::set_min_window_height(app.min_window_height().ceil() as i32);
+        // The window opens at the expanded height; size it (and its min-height) to
+        // the restored Recent Clips state before the first frame.
+        app.sync_window_size(window);
         app
     }
 
@@ -518,10 +517,22 @@ impl FluentCastApp {
             || (desired_height - self.last_window_height).abs() > 0.5
         {
             self.last_window_height = desired_height;
-            self.last_observed_height = desired_height;
+            self.last_observed_height =
+                observed_height_after_resize(self.last_observed_height, desired_height);
             let current_w = f32::from(window.viewport_size().width).clamp(WINDOW_WIDTH, 440.0);
             window.resize(gpui::size(px(current_w), px(desired_height)));
         }
+    }
+
+    /// Applies a Recent Clips expand/collapse and persists it for the next launch.
+    pub(super) fn set_recent_clips_expanded(&mut self, expanded: bool) {
+        if self.engine.recent_clips_expanded() == expanded {
+            return;
+        }
+        if expanded {
+            self.recent_anim_seq = self.recent_anim_seq.wrapping_add(1);
+        }
+        self.engine.set_recent_clips_expanded(expanded);
     }
 
     pub(super) fn navigate_to_main(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -691,7 +702,7 @@ impl FluentCastApp {
             Page::Settings => 560.0,
             Page::Main => {
                 self.collapsed_main_height()
-                    + if self.recent_clips_expanded {
+                    + if self.engine.recent_clips_expanded() {
                         146.0
                     } else {
                         0.0
@@ -1011,6 +1022,18 @@ pub(super) fn should_auto_expand_recent_clips(
     current_height > prev_height + 0.5 && current_height >= collapsed_height + 146.0
 }
 
+/// Height to record as observed after requesting a programmatic resize to `target`.
+/// Resizes land asynchronously, so a shrink must not count as observed yet: the
+/// not-yet-resized window would otherwise look like upward growth to
+/// `should_auto_expand_recent_clips` and re-expand a section collapsed at launch.
+pub(super) fn observed_height_after_resize(last_observed: f32, target: f32) -> f32 {
+    if target > last_observed {
+        target
+    } else {
+        last_observed
+    }
+}
+
 pub(super) fn visible_recent_clip_slots(
     viewport_height: f32,
     replay_armed: bool,
@@ -1217,6 +1240,24 @@ mod tests {
         assert!(!should_auto_expand_recent_clips(453.0, 324.0, 453.0));
         assert!(!should_auto_expand_recent_clips(501.0, 453.0, 501.0));
         assert!(should_auto_expand_recent_clips(453.0, 453.0, 599.0));
+    }
+
+    #[test]
+    fn startup_shrink_to_collapsed_is_not_mistaken_for_a_stretch() {
+        // The window opens at the expanded height; restoring a collapsed
+        // preference shrinks it without recording the smaller height as observed.
+        let observed = observed_height_after_resize(INITIAL_WINDOW_HEIGHT, 324.0);
+        assert_eq!(observed, INITIAL_WINDOW_HEIGHT);
+
+        // Until the asynchronous shrink lands, the taller window is not growth...
+        assert!(!should_auto_expand_recent_clips(324.0, observed, INITIAL_WINDOW_HEIGHT));
+        // ...and once it lands it is a shrink.
+        assert!(!should_auto_expand_recent_clips(324.0, observed, 324.0));
+        // A real upward stretch afterwards still expands.
+        assert!(should_auto_expand_recent_clips(324.0, 324.0, 470.0));
+
+        // Growth (InfoBar / replay bar) keeps tracking the target in lockstep.
+        assert_eq!(observed_height_after_resize(324.0, 453.0), 453.0);
     }
 
     #[test]

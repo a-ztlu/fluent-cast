@@ -113,6 +113,7 @@ pub struct AppSettings {
     pub language: Language,
     pub show_save_banner: bool,
     pub suppress_hotkey_conflict_banner: bool,
+    pub recent_clips_expanded: bool,
     pub output_dir: Option<PathBuf>,
     pub hotkeys: HotkeyConfig,
     pub cached_encoder: Option<HardwareEncoder>,
@@ -131,6 +132,7 @@ impl Default for AppSettings {
             language: Language::English,
             show_save_banner: true,
             suppress_hotkey_conflict_banner: false,
+            recent_clips_expanded: true,
             output_dir: None,
             hotkeys: HotkeyConfig::default(),
             cached_encoder: None,
@@ -242,6 +244,7 @@ mod tests {
             language: Language::SimplifiedChinese,
             show_save_banner: false,
             suppress_hotkey_conflict_banner: true,
+            recent_clips_expanded: false,
             output_dir: Some(PathBuf::from(r"D:\Captures\Fluent Cast")),
             hotkeys: HotkeyConfig {
                 open_app: crate::engine::hotkeys::HotkeyBinding::new(false, true, true, 0x4F),
@@ -287,6 +290,8 @@ mod tests {
         assert!(loaded.show_save_banner); // default
         // Missing in older settings files -> `#[serde(default)]` keeps reminders on.
         assert!(!loaded.suppress_hotkey_conflict_banner);
+        // Older files predate the toggle -> Recent Clips stays expanded as before.
+        assert!(loaded.recent_clips_expanded);
 
         // Malformed JSON falls back to defaults.
         std::fs::write(&path, "{ not valid json").expect("write invalid json");
@@ -315,6 +320,27 @@ mod tests {
         settings.suppress_hotkey_conflict_banner = false;
         settings.save_to_path(&path).expect("reset flag");
         assert!(!AppSettings::load_from_path(&path).suppress_hotkey_conflict_banner);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recent_clips_expanded_round_trips_and_defaults_expanded() {
+        let dir = std::env::temp_dir().join(format!("fluent_cast_settings_clips_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let path = dir.join("settings.json");
+
+        // Collapsing Recent Clips survives a restart.
+        let mut settings = AppSettings::default();
+        settings.recent_clips_expanded = false;
+        settings.save_to_path(&path).expect("save settings");
+        assert!(!AppSettings::load_from_path(&path).recent_clips_expanded);
+
+        // Expanding it again is persisted too.
+        settings.recent_clips_expanded = true;
+        settings.save_to_path(&path).expect("expand again");
+        assert!(AppSettings::load_from_path(&path).recent_clips_expanded);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
