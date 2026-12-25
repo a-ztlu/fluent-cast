@@ -188,6 +188,8 @@ pub struct EngineSnapshot {
     pub recording_elapsed_secs: f32,
     pub is_replay_armed: bool,
     pub replay_duration_secs: u64,
+    /// Wall-clock seconds since Instant Replay was armed; 0.0 while it is off.
+    pub replay_armed_elapsed_secs: f32,
     pub replay_buffered_secs: f32,
     pub audio_source: AudioSource,
     pub system_level: f32,
@@ -423,6 +425,8 @@ pub struct RecorderEngine {
     hotkeys: HotkeyConfig,
     is_recording: bool,
     is_replay_armed: bool,
+    /// When the current Instant Replay arm began; `None` while disarmed.
+    replay_armed_at: Option<Instant>,
     pending_remux: Vec<JoinHandle<()>>,
     pending_stops: Vec<JoinHandle<()>>,
     shut_down: bool,
@@ -483,6 +487,7 @@ impl RecorderEngine {
             hotkeys: saved.hotkeys,
             is_recording: false,
             is_replay_armed: false,
+            replay_armed_at: None,
             pending_remux: Vec::new(),
             pending_stops: Vec::new(),
             shut_down: false,
@@ -590,6 +595,14 @@ impl RecorderEngine {
             .and_then(|g| g.as_ref().map(|sink| sink.started_at.elapsed().as_secs_f32()))
             .unwrap_or(0.0);
 
+        let replay_armed_elapsed_secs = if self.is_replay_armed {
+            self.replay_armed_at
+                .map(|armed_at| armed_at.elapsed().as_secs_f32())
+                .unwrap_or(0.0)
+        } else {
+            0.0
+        };
+
         let replay_buffered_secs = self
             .shared
             .ring_buffer
@@ -625,6 +638,7 @@ impl RecorderEngine {
             recording_elapsed_secs,
             is_replay_armed: self.is_replay_armed,
             replay_duration_secs: self.replay_duration_secs,
+            replay_armed_elapsed_secs,
             replay_buffered_secs,
             audio_source: self.audio_source,
             system_level: self.audio.system_level(),
@@ -808,6 +822,8 @@ impl RecorderEngine {
             return Ok(());
         }
 
+        // Stamped before the ring is cleared so the arm clock can never trail the buffer.
+        let armed_at = Instant::now();
         if let Ok(mut rb) = self.shared.ring_buffer.lock() {
             rb.clear();
             rb.set_max_duration(Duration::from_secs(self.replay_duration_secs));
@@ -820,6 +836,7 @@ impl RecorderEngine {
         }
 
         self.is_replay_armed = true;
+        self.replay_armed_at = Some(armed_at);
         self.shared.set_status(StatusEvent::ReplayArmed {
             duration_secs: self.replay_duration_secs,
         });
@@ -831,6 +848,7 @@ impl RecorderEngine {
             return;
         }
         self.is_replay_armed = false;
+        self.replay_armed_at = None;
         self.shared.replay_armed.store(false, Ordering::SeqCst);
         self.maybe_stop_session();
 
@@ -1200,6 +1218,7 @@ impl RecorderEngine {
         }
         self.is_recording = false;
         self.is_replay_armed = false;
+        self.replay_armed_at = None;
         self.shared.replay_armed.store(false, Ordering::SeqCst);
         if let Ok(mut sink_guard) = self.shared.file_sink.lock() {
             if let Some(sink) = sink_guard.take() {

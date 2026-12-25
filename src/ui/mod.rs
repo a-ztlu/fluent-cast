@@ -139,7 +139,9 @@ pub struct FluentCastApp {
     /// 0 = flat artwork, 1 = glowing artwork, for each hero tile's icon.
     pub(super) record_glow_anim: f32,
     pub(super) replay_glow_anim: f32,
-    pub(super) display_replay_fill: f32,
+    /// Buffered-seconds reading shared by the strip, the tile counter, the
+    /// status footer and the Save Replay bar.
+    pub(super) replay_fill: ReplayFill,
     pub(super) display_sys_level: f32,
     pub(super) display_mic_level: f32,
     was_replay_armed: bool,
@@ -438,7 +440,7 @@ impl FluentCastApp {
             replay_hover_anim: 0.0,
             record_glow_anim: 0.0,
             replay_glow_anim,
-            display_replay_fill: 0.0,
+            replay_fill: ReplayFill::default(),
             display_sys_level: 0.0,
             display_mic_level: 0.0,
             was_replay_armed: false,
@@ -773,7 +775,6 @@ impl FluentCastApp {
 
         if snap.is_replay_armed && !self.was_replay_armed {
             self.save_bar_anim_seq = self.save_bar_anim_seq.wrapping_add(1);
-            self.display_replay_fill = 0.0;
         }
         self.was_replay_armed = snap.is_replay_armed;
 
@@ -843,16 +844,14 @@ impl FluentCastApp {
         self.replay_glow_anim = next_rep_glow;
         animating |= moved_rec_glow || moved_rep_glow;
 
-        let target_fill = if snap.is_replay_armed && snap.replay_duration_secs > 0 {
-            (snap.replay_buffered_secs / snap.replay_duration_secs as f32).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let fill_rate = 1.0 - (-10.0 * dt).exp();
-        let (next_fill, moved_fill) =
-            smooth_lerp(self.display_replay_fill, target_fill, fill_rate);
-        self.display_replay_fill = next_fill;
-        animating |= moved_fill;
+        // The strip and every buffered-seconds readout advance each frame until
+        // the ring is full; off or full, they request none.
+        animating |= self.replay_fill.step(
+            snap.is_replay_armed,
+            snap.replay_armed_elapsed_secs,
+            snap.replay_buffered_secs,
+            snap.replay_duration_secs,
+        );
 
         let sys_lvl_target = if snap.audio_source.includes_system() {
             (snap.system_level.clamp(0.0, 1.0) * 2.2).clamp(0.0, 1.0)
@@ -1013,6 +1012,7 @@ pub(super) fn sample_rounded_rect_perimeter(
 }
 
 /// Returns the clockwise prefix of a rounded-rect perimeter polyline matching `progress` (`0.0..=1.0`).
+/// Any progress above zero paints, so the strip's round cap is visible from its first frame.
 pub(super) fn rounded_rect_progress_points(
     left: f32,
     top: f32,
@@ -1022,7 +1022,7 @@ pub(super) fn rounded_rect_progress_points(
     progress: f32,
 ) -> Vec<(f32, f32)> {
     let p = progress.clamp(0.0, 1.0);
-    if p <= 0.001 {
+    if p <= 0.0 {
         return Vec::new();
     }
     let full = sample_rounded_rect_perimeter(left, top, right, bottom, radius);
@@ -1170,6 +1170,78 @@ pub(super) fn open_folder_in_explorer(dir: &Path) {
         .spawn();
 }
 
+/// What the Main page shows as buffered Instant Replay, in seconds.
+///
+/// The ring buffer reports nothing until its first GOP closes (capture start
+/// plus one 1 s GOP), so until then the reading follows the time since arming.
+/// When the first GOP lands, the ring is behind that clock by whatever capture
+/// startup cost (the lead; negative when the ring kept a GOP that began before
+/// arming). The lead is given up evenly over the rest of the fill instead of in
+/// one visible catch-up: the pace changes by `lead / (ring − first reading)`,
+/// about 2% for a half-second start on a 30 s ring, and the reading meets the
+/// ring exactly when it is full.
+#[derive(Default)]
+pub(super) struct ReplayFill {
+    /// Seconds shown.
+    secs: f32,
+    /// `(ring reading, lead)` on the frame the ring's first GOP landed.
+    handoff: Option<(f32, f32)>,
+}
+
+impl ReplayFill {
+    /// Seconds of replay shown as buffered.
+    pub fn secs(&self) -> f32 {
+        self.secs
+    }
+
+    /// Advances to this frame's readings and returns whether the ring is still
+    /// filling, i.e. whether another frame is wanted.
+    pub fn step(
+        &mut self,
+        armed: bool,
+        armed_elapsed: f32,
+        buffered: f32,
+        duration_secs: u64,
+    ) -> bool {
+        let duration = duration_secs as f32;
+        if !armed || buffered <= 0.0 {
+            self.handoff = None;
+        }
+        let secs = if !armed {
+            0.0
+        } else if buffered <= 0.0 {
+            armed_elapsed
+        } else {
+            let (first, lead) = *self
+                .handoff
+                .get_or_insert((buffered, armed_elapsed - buffered));
+            if duration > first {
+                buffered + lead * (duration - buffered) / (duration - first)
+            } else {
+                buffered
+            }
+        };
+        // Taken from the clocks every frame, so a missed frame cannot drift it,
+        // and never lowered: once the ring is full its span dips by up to one
+        // GOP at every eviction, and the reading stays on full.
+        self.secs = if armed {
+            secs.max(self.secs).min(duration)
+        } else {
+            0.0
+        };
+        armed && self.secs < duration
+    }
+}
+
+/// Painted fraction (`0.0..=1.0`) of a `duration_secs` Instant Replay ring for `secs` shown.
+pub(super) fn replay_strip_fraction(secs: f32, duration_secs: u64) -> f32 {
+    if duration_secs > 0 {
+        (secs / duration_secs as f32).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
 pub(super) fn step_toward(current: f32, target: f32, max_delta: f32) -> (f32, bool) {
     let diff = target - current;
     if diff.abs() <= max_delta || diff.abs() < 0.001 {
@@ -1297,6 +1369,154 @@ mod tests {
             })
         ));
         assert!(builder.build().is_ok());
+    }
+
+    #[test]
+    fn replay_fill_starts_at_arm_time_before_the_first_gop_closes() {
+        let dt = 1.0 / 60.0;
+        let mut fill = ReplayFill::default();
+        // At the instant of arming there is nothing to paint...
+        assert!(fill.step(true, 0.0, 0.0, 30));
+        assert_eq!(fill.secs(), 0.0);
+        let empty = rounded_rect_progress_points(0.0, 0.0, 160.0, 158.0, 7.5, 0.0);
+        assert!(empty.is_empty());
+
+        // ...but the ring keeps reporting 0 s until its first GOP closes, and
+        // the reading must not wait for it: it follows the arm clock from the
+        // first frame on.
+        let mut shown = 0.0;
+        for frame in 1..=30 {
+            assert!(fill.step(true, frame as f32 * dt, 0.0, 30));
+            shown = fill.secs();
+        }
+        assert!((shown - 0.5).abs() < 1e-5);
+
+        // The tile counter formats this same reading as {:.0}, so it ticks off
+        // "0s" half a second after arming, long before any GOP has closed.
+        assert!(fill.step(true, 0.52, 0.0, 30));
+        assert_eq!(format!("{:.0}", fill.secs()), "1");
+
+        // Even the first frame's sliver paints, as the round cap at the top-left
+        // corner.
+        let first = replay_strip_fraction(dt, 120);
+        assert!(first < 0.001, "under the old cutoff: {first}");
+        let pts = rounded_rect_progress_points(0.0, 0.0, 160.0, 158.0, 7.5, first);
+        assert_eq!(pts.len(), 2);
+        assert!((pts[0].0 - 7.5).abs() < 1e-3 && pts[0].1.abs() < 1e-3);
+        assert!(pts[1].0 > pts[0].0 && pts[1].1.abs() < 1e-3);
+    }
+
+    /// Arms for `secs` at 60 fps with `buffered` giving the ring's reading at
+    /// each moment, and returns the reading of every frame.
+    fn simulate_replay_fill(
+        duration_secs: u64,
+        secs: f32,
+        buffered: impl Fn(f32) -> f32,
+    ) -> Vec<f32> {
+        let dt = 1.0 / 60.0;
+        let mut fill = ReplayFill::default();
+        let mut readings = Vec::new();
+        let mut t = 0.0;
+        while t < secs {
+            t += dt;
+            fill.step(true, t, buffered(t), duration_secs);
+            readings.push(fill.secs());
+        }
+        readings
+    }
+
+    #[test]
+    fn replay_fill_keeps_its_pace_when_the_ring_takes_over() {
+        let (duration, dt) = (30.0, 1.0 / 60.0);
+        // `(label, when the ring's first GOP closes, lead at the handoff)`. A
+        // cold start leaves the arm clock half a second ahead of the ring and a
+        // slow one two seconds. Armed while already recording, the ring keeps
+        // the GOP that began before arming and runs 0.6 s ahead of it instead.
+        let cases: [(&str, f32, f32); 3] = [
+            ("cold start", 1.5, 0.5),
+            ("slow start", 3.0, 2.0),
+            ("already recording", 0.4, -0.6),
+        ];
+        for (label, closes_at, lead) in cases {
+            // Once its first GOP has closed the ring runs at 1 s/s from `-lead`.
+            let buffered = |t: f32| {
+                if t < closes_at {
+                    0.0
+                } else {
+                    (t - lead).min(duration)
+                }
+            };
+            let readings = simulate_replay_fill(30, duration + 4.0, buffered);
+            let (mut slowest, mut fastest) = (f32::MAX, 0.0_f32);
+            let mut full_at = None;
+            for (frame, &shown) in readings.iter().enumerate() {
+                let t = (frame + 1) as f32 * dt;
+                let prev = if frame == 0 { 0.0 } else { readings[frame - 1] };
+                assert!(shown >= prev, "{label}: went backwards at t={t}");
+                if shown >= duration {
+                    full_at.get_or_insert(t);
+                    continue;
+                }
+                // The reported defect: a visible slowdown where the ring takes over.
+                let pace = (shown - prev) / dt;
+                assert!(pace > 0.0, "{label}: stalled at t={t}");
+                assert!((0.9..=1.1).contains(&pace), "{label}: pace {pace} at t={t}");
+                slowest = slowest.min(pace);
+                fastest = fastest.max(pace);
+            }
+
+            // Full exactly when the ring is, not before and not after.
+            let full_at = full_at.expect("ring fills");
+            assert!(
+                (full_at - (duration + lead)).abs() <= dt + 1e-3,
+                "{label}: full at {full_at}"
+            );
+            // The lead is spread over the whole fill: the pace only moves by
+            // lead / (ring - first reading), far too little to see.
+            let slack = lead.abs() / (duration - 1.0 - dt) + 1e-3;
+            assert!(slowest > 1.0 - slack, "{label}: slowest {slowest}");
+            assert!(fastest < 1.0 + slack, "{label}: fastest {fastest}");
+        }
+    }
+
+    #[test]
+    fn replay_fill_stays_full_through_eviction_and_clears_on_disarm() {
+        let dt = 1.0 / 60.0;
+        let mut fill = ReplayFill::default();
+        // The handoff (ring at 1 s, half a second behind the arm clock), then full.
+        assert!(fill.step(true, 1.5, 1.0, 30));
+        assert!(!fill.step(true, 30.5, 30.0, 30));
+        assert_eq!(fill.secs(), 30.0);
+
+        // Once full, the ring's span dips by up to one GOP whenever its oldest
+        // GOP is evicted; the reading stays on full and asks for no frames.
+        for buffered in [29.1, 29.9, 30.0, 29.05] {
+            assert!(!fill.step(true, 31.0, buffered, 30));
+            assert_eq!(fill.secs(), 30.0);
+        }
+
+        // Kept in seconds, so a longer replay length rescales it truthfully:
+        // about half full, not suddenly full of the new length...
+        assert!(fill.step(true, 31.0, 29.1, 60));
+        let stretched = replay_strip_fraction(fill.secs(), 60);
+        assert!((stretched - 0.5).abs() < 0.01, "stretched to {stretched}");
+
+        // ...and a shorter one the ring already covers leaves it full.
+        assert!(!fill.step(true, 32.0, 14.3, 15));
+        assert_eq!(replay_strip_fraction(fill.secs(), 15), 1.0);
+
+        // Disarming clears it; the next arm starts from the top-left corner and
+        // anchors its own handoff afresh.
+        assert!(!fill.step(false, 32.0, 0.0, 30));
+        assert_eq!(fill.secs(), 0.0);
+        assert!(fill.step(true, dt, 0.0, 30));
+        assert_eq!(fill.secs(), dt);
+        assert!(fill.step(true, 2.0, 1.0, 30));
+        assert!((fill.secs() - 2.0).abs() < 1e-5);
+
+        assert_eq!(replay_strip_fraction(0.0, 30), 0.0);
+        assert_eq!(replay_strip_fraction(45.0, 30), 1.0);
+        assert_eq!(replay_strip_fraction(15.0, 0), 0.0);
     }
 
     #[test]

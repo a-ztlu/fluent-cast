@@ -25,9 +25,9 @@ use super::icons::{
 use super::settings_page::display_dropdown_items;
 use super::theme::FluentTheme;
 use super::{
-    open_file_default_app, open_folder_in_explorer, paint_ring, reveal_in_explorer,
-    rounded_rect_progress_points, smoothstep, visible_recent_clip_slots, FluentCastApp,
-    OpenDropdown, Page,
+    open_file_default_app, open_folder_in_explorer, paint_ring, replay_strip_fraction,
+    reveal_in_explorer, rounded_rect_progress_points, smoothstep, visible_recent_clip_slots,
+    FluentCastApp, OpenDropdown, Page,
 };
 
 fn render_idle_tile_subtitle(
@@ -111,7 +111,12 @@ impl FluentCastApp {
         let armed = snap.is_replay_armed;
         let mic_on = snap.audio_source.includes_mic();
         let sys_on = snap.audio_source.includes_system();
-        let fill_ratio = self.display_replay_fill;
+        // Everything that shows how much replay is buffered (the strip, the
+        // tile counter, the status footer and the Save Replay bar) reads this
+        // one value, so it counts from the instant Instant Replay is armed
+        // rather than waiting for the first GOP to close.
+        let replay_secs = self.replay_fill.secs();
+        let fill_ratio = replay_strip_fraction(replay_secs, snap.replay_duration_secs);
         let record_glow = self.color_svg_image(ICON_RECORD_GLOW, 62.0, scale_factor, cx);
         let record_flat = self.color_svg_image(ICON_RECORD_NOGLOW, 62.0, scale_factor, cx);
         let replay_glow = self.color_svg_image(ICON_REPLAY_GLOW, 56.0, scale_factor, cx);
@@ -120,13 +125,13 @@ impl FluentCastApp {
         let status_text = if is_rec && armed {
             s.status_rec_and_replay(
                 &format_duration(snap.recording_elapsed_secs),
-                snap.replay_buffered_secs,
+                replay_secs,
                 snap.replay_duration_secs,
             )
         } else if is_rec {
             s.status_recording(&format_duration(snap.recording_elapsed_secs))
         } else if armed {
-            s.status_replay_armed(snap.replay_buffered_secs, snap.replay_duration_secs)
+            s.status_replay_armed(replay_secs, snap.replay_duration_secs)
         } else if matches!(
             snap.status,
             StatusEvent::Ready | StatusEvent::ReadyWithEncoder(_)
@@ -465,7 +470,7 @@ impl FluentCastApp {
                                                             .whitespace_nowrap()
                                                             .child(format!(
                                                                 "{:.0}s / {}s",
-                                                                snap.replay_buffered_secs,
+                                                                replay_secs,
                                                                 snap.replay_duration_secs
                                                             ))
                                                             .into_any_element()
@@ -517,7 +522,7 @@ impl FluentCastApp {
                                         .child(fluent_icon(ICON_SAVE, 15.0, t.text_on_accent))
                                         .child(
                                             div().relative().top(px(-1.0)).child(s.save_replay_bar(
-                                                snap.replay_buffered_secs,
+                                                replay_secs,
                                                 &snap.hotkeys.save_replay.display_label(),
                                             )),
                                         )
