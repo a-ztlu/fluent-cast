@@ -1,0 +1,167 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="4284" height="830" viewBox="0 0 4284 830" role="img" aria-labelledby="title desc">
+  <title id="title">Fluent Cast</title>
+  <desc id="desc">Fluent Cast icon + wordmark (dark backgrounds)</desc>
+  <defs>
+    <!-- portable blur / shadow chains (no feDropShadow) -->
+    <filter id="halo" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="26"/>
+    </filter>
+    <filter id="soft-blur" x="-30%" y="-60%" width="160%" height="220%">
+      <feGaussianBlur stdDeviation="36"/>
+    </filter>
+    <filter id="glyph-shadow" x="-25%" y="-20%" width="150%" height="140%" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="10" result="g"/>
+      <feFlood flood-color="#9FEEFF" flood-opacity="0.4"/>
+      <feComposite in2="g" operator="in" result="glow"/>
+      <feGaussianBlur in="SourceAlpha" stdDeviation="9" result="b"/>
+      <feOffset in="b" dy="9" result="o"/>
+      <feFlood flood-color="#0A4C9C" flood-opacity="0.45"/>
+      <feComposite in2="o" operator="in" result="sh"/>
+      <feMerge><feMergeNode in="glow"/><feMergeNode in="sh"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+
+    <!-- shared shapes: glow, fill and rim all reference these -->
+    <path id="pane-l" d="M373 507 A50 50 0 0 1 423 457 L666.2 457 A50 50 0 0 1 716.2 506.8 L717.9 1050 A24 24 0 0 1 698 1073.8 L431.5 1119.8 A50 50 0 0 1 373 1070.5Z"/>
+    <path id="pane-r" d="M712 464.6 A12 12 0 0 1 721.9 452.8 L976.4 408.3 A50 50 0 0 1 1035 457.5 L1035 1022 A50 50 0 0 1 985 1072 L726 1072 A14 14 0 0 1 712 1058Z"/>
+    <path id="pane-l-in" d="M376 507 A47 47 0 0 1 423 460 L666.2 460 A47 47 0 0 1 713.2 506.8 L714.9 1050 A21 21 0 0 1 697.5 1070.8 L431 1116.8 A47 47 0 0 1 376 1070.5Z"/>
+    <path id="pane-r-in" d="M716 464.6 A8 8 0 0 1 722.6 456.7 L977.1 412.2 A46 46 0 0 1 1031 457.5 L1031 1022 A46 46 0 0 1 985 1068 L726 1068 A10 10 0 0 1 716 1058Z"/>
+    <path id="play" d="M647 696.8 A20 20 0 0 1 677.1 679.5 L794 747.7 A20 20 0 0 1 794 782.3 L677.1 850.5 A20 20 0 0 1 647 833.2Z"/>
+
+    <!-- keep glow / shadow off the surfaces they would otherwise tint -->
+    <mask id="outside-back">
+      <rect width="2720" height="1530" fill="#FFFFFF"/>
+      <rect x="291" y="535" width="826" height="490" rx="50" fill="#000000"/>
+    </mask>
+    <mask id="outside-panes">
+      <rect width="2720" height="1530" fill="#FFFFFF"/>
+      <use href="#pane-l" fill="#000000"/>
+      <use href="#pane-r" fill="#000000"/>
+    </mask>
+
+    <linearGradient id="floor-shadow" gradientUnits="userSpaceOnUse" x1="430" y1="0" x2="1020" y2="0">
+      <stop offset="0" stop-color="#1968A9" stop-opacity="0.55"/>
+      <stop offset="0.45" stop-color="#1968A9" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#1968A9" stop-opacity="0.22"/>
+    </linearGradient>
+
+    <linearGradient id="back-fill" gradientUnits="userSpaceOnUse" x1="291" y1="0" x2="1117" y2="0">
+      <stop offset="0" stop-color="#F0F6F6" stop-opacity="0.5"/>
+      <stop offset="0.35" stop-color="#E2EFF6" stop-opacity="0.58"/>
+      <stop offset="0.6" stop-color="#A9DDF8" stop-opacity="0.76"/>
+      <stop offset="1" stop-color="#8CD4F8" stop-opacity="0.82"/>
+    </linearGradient>
+
+    <linearGradient id="back-shade" gradientUnits="userSpaceOnUse" x1="0" y1="535" x2="0" y2="1025">
+      <stop offset="0" stop-color="#2E84BF" stop-opacity="0"/>
+      <stop offset="1" stop-color="#2E84BF" stop-opacity="0.12"/>
+    </linearGradient>
+
+    <linearGradient id="pane-l-fill" gradientUnits="userSpaceOnUse" x1="0" y1="457" x2="0" y2="1130">
+      <stop offset="0" stop-color="#F5F8F9" stop-opacity="0.55"/>
+      <stop offset="0.15" stop-color="#E6F1F5"/>
+      <stop offset="0.82" stop-color="#C9DBEB"/>
+      <stop offset="1" stop-color="#BDD0E3" stop-opacity="0.68"/>
+    </linearGradient>
+
+    <linearGradient id="pane-r-fill" gradientUnits="userSpaceOnUse" x1="0" y1="398" x2="0" y2="1072">
+      <stop offset="0" stop-color="#E4EEF3" stop-opacity="0.5"/>
+      <stop offset="0.12" stop-color="#DEEAF2" stop-opacity="0.56"/>
+      <stop offset="0.24" stop-color="#BCE8F5" stop-opacity="0.97"/>
+      <stop offset="0.45" stop-color="#B0E2F2"/>
+      <stop offset="0.75" stop-color="#B2D0F4"/>
+      <stop offset="0.89" stop-color="#8DB6DC" stop-opacity="0.78"/>
+      <stop offset="1" stop-color="#A3C5E4" stop-opacity="0.66"/>
+    </linearGradient>
+
+    <linearGradient id="ring-1" gradientUnits="userSpaceOnUse" x1="559.1" y1="625" x2="813.7" y2="596">
+      <stop offset="0" stop-color="#0578D4"/>
+      <stop offset="0.316" stop-color="#037DDA"/>
+      <stop offset="0.589" stop-color="#0686E5"/>
+      <stop offset="1" stop-color="#0695F0"/>
+    </linearGradient>
+
+    <linearGradient id="ring-2" gradientUnits="userSpaceOnUse" x1="813.7" y1="596" x2="890.8" y2="840.5">
+      <stop offset="0" stop-color="#0695F0"/>
+      <stop offset="0.33" stop-color="#02A3DB"/>
+      <stop offset="0.736" stop-color="#02AEC3"/>
+      <stop offset="1" stop-color="#02B8B6"/>
+    </linearGradient>
+
+    <linearGradient id="ring-3" gradientUnits="userSpaceOnUse" x1="890.8" y1="840.5" x2="665.6" y2="962.8">
+      <stop offset="0" stop-color="#02B8B6"/>
+      <stop offset="0.277" stop-color="#02BEA8"/>
+      <stop offset="0.616" stop-color="#0CB8B4"/>
+      <stop offset="1" stop-color="#36B5C8"/>
+    </linearGradient>
+
+    <linearGradient id="ring-4" gradientUnits="userSpaceOnUse" x1="665.6" y1="962.8" x2="502.5" y2="765">
+      <stop offset="0" stop-color="#36B5C8"/>
+      <stop offset="0.225" stop-color="#4BB3D5"/>
+      <stop offset="0.63" stop-color="#74B4E2"/>
+      <stop offset="1" stop-color="#A4CCE9"/>
+    </linearGradient>
+
+    <radialGradient id="ring-sheen" gradientUnits="userSpaceOnUse" cx="704" cy="765" r="227">
+      <stop offset="0.775" stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="0.82" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="0.955" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.4"/>
+    </radialGradient>
+
+    <linearGradient id="play-fill" gradientUnits="userSpaceOnUse" x1="0" y1="662" x2="0" y2="868">
+      <stop offset="0" stop-color="#15B2FB"/>
+      <stop offset="0.5" stop-color="#0A8EEA"/>
+      <stop offset="1" stop-color="#086DD7"/>
+    </linearGradient>
+
+    <linearGradient id="play-teal" gradientUnits="userSpaceOnUse" x1="647" y1="0" x2="824" y2="0">
+      <stop offset="0" stop-color="#03B1BD" stop-opacity="0"/>
+      <stop offset="0.3" stop-color="#03B1BD" stop-opacity="0.1"/>
+      <stop offset="0.55" stop-color="#03B1BD" stop-opacity="0.5"/>
+      <stop offset="0.8" stop-color="#03B1BD" stop-opacity="0.88"/>
+      <stop offset="1" stop-color="#03B1BD" stop-opacity="0.95"/>
+    </linearGradient>
+  </defs>
+  <g id="icon" transform="translate(-229 -349)">
+    <!-- soft outer glow -->
+    <g filter="url(#halo)" mask="url(#outside-back)" fill="#2E84BF" opacity="0.26">
+      <rect x="291" y="535" width="826" height="490" rx="50"/>
+      <use href="#pane-l"/>
+      <use href="#pane-r"/>
+    </g>
+    <!-- back card: white glass fading to blue glass -->
+    <rect x="291" y="535" width="826" height="490" rx="50" fill="url(#back-fill)"/>
+    <rect x="291" y="535" width="826" height="490" rx="50" fill="url(#back-shade)"/>
+    <rect x="295" y="539" width="818" height="482" rx="46" fill="none" stroke="#D6EEFF" stroke-opacity="0.6" stroke-width="8"/>
+    <!-- front panes: frosted left, tinted right, fanned around a vertical seam -->
+    <g>
+      <use href="#pane-l" fill="url(#pane-l-fill)"/>
+      <use href="#pane-l-in" fill="none" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="6"/>
+      <use href="#pane-r" fill="url(#pane-r-fill)"/>
+      <use href="#pane-r-in" fill="none" stroke="#EAF8FF" stroke-opacity="0.7" stroke-width="8"/>
+    </g>
+    <!-- shadow on the floor below the panes -->
+    <g mask="url(#outside-panes)">
+      <rect x="430" y="960" width="590" height="170" rx="60" fill="url(#floor-shadow)" filter="url(#soft-blur)"/>
+    </g>
+    <!-- replay ring (blue -> teal -> sky), arrowhead and play button -->
+    <g filter="url(#glyph-shadow)" stroke-linejoin="round">
+      <g fill="none" stroke-width="51">
+        <path d="M564 620.1A201.5 201.5 0 0 1 813.7 596" stroke="url(#ring-1)"/>
+        <path d="M807.8 592.3A201.5 201.5 0 0 1 890.8 840.5" stroke="url(#ring-2)"/>
+        <path d="M893.3 833.9A201.5 201.5 0 0 1 665.6 962.8" stroke="url(#ring-3)"/>
+        <path d="M672.5 964A201.5 201.5 0 0 1 502.5 765" stroke="url(#ring-4)" stroke-linecap="round"/>
+      </g>
+      <path d="M559.1 625A201.5 201.5 0 1 1 502.5 765" fill="none" stroke="url(#ring-sheen)" stroke-width="51" stroke-linecap="round"/>
+      <path d="M505.9 586.7 A6 6 0 0 1 514.1 582 L552 598 L577.4 642.7 L597.5 662.1 A10 10 0 0 1 592.8 679 L503.2 698.9 A10 10 0 0 1 491.1 687.7Z" fill="#0577D3" stroke="#58AEEE" stroke-opacity="0.6" stroke-width="3"/>
+      <use href="#play" fill="url(#play-fill)"/>
+      <use href="#play" fill="url(#play-teal)"/>
+      <use href="#play" fill="none" stroke="#8FD8FF" stroke-opacity="0.45" stroke-width="3"/>
+    </g>
+  </g>
+  <!-- outlined text: Segoe UI Bold 232px ("Fluent Cast"), scaled to the icon -->
+  <g id="wordmark" transform="translate(1086.32 143.608) scale(2.64) translate(-1257.7 -614)">
+    <path fill="#EAF1F8" d="M1363.9 665.3l-57.3 0l0 39.9l52.7 0l0 29.7l-52.7 0l0 63.1l-36.6 0l0 -162.4l93.9 0zM1422.9 798l-35.8 0l0 -171.7l35.8 0zM1563.3 798l-35.7 0l0 -17.7l-0.6 0q-13.2 20.5 -35.4 20.5q-40.4 0 -40.4 -48.8l0 -70l35.7 0l0 66.8q0 24.6 19.5 24.6q9.6 0 15.4 -6.7q5.8 -6.8 5.8 -18.3l0 -66.4l35.7 0zM1697.6 750.2l-75.6 0q1.8 25.3 31.8 25.3q19.1 0 33.6 -9.1l0 25.8q-16 8.6 -41.8 8.6q-28.1 0 -43.6 -15.5q-15.5 -15.6 -15.5 -43.5q0 -28.9 16.8 -45.8q16.7 -16.8 41.2 -16.8q25.4 0 39.3 15q13.8 15.1 13.8 40.9zM1664.4 728.2q0 -24.9 -20.1 -24.9q-8.6 0 -14.9 7.1q-6.3 7.2 -7.7 17.8zM1831 798l-35.7 0l0 -64.5q0 -26.9 -19.3 -26.9q-9.3 0 -15.3 7.1q-6 7.2 -6 18.1l0 66.2l-35.8 0l0 -116l35.8 0l0 18.4l0.5 0q12.8 -21.2 37.3 -21.2q38.5 0 38.5 47.8zM1929.4 796.6q-7.9 4.2 -23.9 4.2q-37.8 0 -37.8 -39.3l0 -53.1l-18.8 0l0 -26.4l18.8 0l0 -25l35.7 -10.2l0 35.2l26 0l0 26.4l-26 0l0 46.9q0 18.1 14.3 18.1q5.7 0 11.7 -3.3z"/>
+    <path fill="#4CC2FF" d="M2133.5 792.2q-17.7 8.6 -46.4 8.6q-37.4 0 -58.8 -21.9q-21.4 -22 -21.4 -58.6q0 -39 24.1 -63.2q24 -24.3 62.4 -24.3q23.8 0 40.1 6l0 35.3q-16.3 -9.8 -37.1 -9.8q-22.9 0 -36.9 14.4q-14.1 14.4 -14.1 39q0 23.5 13.3 37.5q13.2 14 35.6 14q21.5 0 39.2 -10.4zM2254.9 798l-33.9 0l0 -16.7l-0.5 0q-11.6 19.5 -34.5 19.5q-16.9 0 -26.6 -9.5q-9.7 -9.6 -9.7 -25.6q0 -33.7 40 -39l31.5 -4.1q0 -19.1 -20.6 -19.1q-20.7 0 -39.4 12.4l0 -27q7.5 -3.8 20.4 -6.8q13 -2.9 23.6 -2.9q49.7 0 49.7 49.5zM2221.2 750.9l0 -7.8l-21 2.7q-17.5 2.2 -17.5 15.7q0 6.1 4.3 10q4.2 4 11.5 4q10 0 16.4 -7q6.3 -7 6.3 -17.6zM2275.6 794.9l0 -29q8.8 5.4 17.6 8q8.8 2.6 16.6 2.6q9.5 0 15 -2.6q5.5 -2.6 5.5 -8q0 -3.4 -2.5 -5.6q-2.5 -2.3 -6.4 -4q-3.9 -1.7 -8.5 -3q-4.7 -1.4 -9 -3.1q-6.9 -2.6 -12.2 -5.6q-5.2 -3 -8.8 -7q-3.6 -3.9 -5.4 -9.2q-1.9 -5.2 -1.9 -12.3q0 -9.7 4.2 -16.8q4.3 -7 11.4 -11.5q7.1 -4.4 16.2 -6.5q9.1 -2.1 18.9 -2.1q7.8 0 15.7 1.2q7.9 1.1 15.6 3.4l0 27.7q-6.8 -4 -14.5 -6q-7.8 -2 -15.3 -2q-3.5 0 -6.6 0.6q-3.1 0.7 -5.5 1.9q-2.4 1.1 -3.7 3q-1.4 1.9 -1.4 4.3q0 3.1 2 5.4q2.1 2.3 5.4 3.9q3.2 1.7 7.3 3q4 1.3 8 2.6q7.1 2.5 12.9 5.5q5.7 2.9 9.9 6.9q4.1 3.9 6.3 9.3q2.2 5.3 2.2 12.6q0 10.4 -4.4 17.7q-4.5 7.3 -11.9 11.9q-7.5 4.5 -17.1 6.6q-9.7 2.1 -20.1 2.1q-19.2 0 -35.5 -5.9zM2455.4 796.6q-8 4.2 -23.9 4.2q-37.9 0 -37.9 -39.3l0 -53.1l-18.8 0l0 -26.4l18.8 0l0 -25l35.7 -10.2l0 35.2l26.1 0l0 26.4l-26.1 0l0 46.9q0 18.1 14.4 18.1q5.7 0 11.7 -3.3z"/>
+  </g>
+</svg>

@@ -1,4 +1,7 @@
-# Fluent Cast
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/logo_icon_text_dark.svg">
+  <img src="assets/logo_icon_text.svg" alt="Fluent Cast" width="413">
+</picture>
 
 An open-source Windows gameplay recorder and **Instant Replay** app built with **Rust** and **GPUI**, styled with a compact **Fluent Design 2 / WinUI 3** interface.
 
@@ -16,13 +19,6 @@ An open-source Windows gameplay recorder and **Instant Replay** app built with *
   - Uses Windows Graphics Capture (WGC) with multi-monitor selection, cursor capture, configurable FPS (`30` / `60`), and video bitrate (`8` / `15` / `25` Mbps).
 - **Auto-Probed Hardware H.264 Encoding (`ffmpeg`)**
   - Picks the best available encoder at startup: `h264_nvenc` → `h264_amf` → `h264_qsv` → `h264_mf` → `libx264`.
-- **Fluent Design 2 / WinUI 3 Interface (`gpui 0.3.0` + `gpui_platform 0.3.0`)**
-  - Compact two-page portrait layout (**Main** & **Settings**) with native Windows 11 **Mica** backdrop, custom titlebar (Minimize & Close only), `System` / `Dark` / `Light` theme support, and **English / 简体中文** localization (auto-detects Windows display language on first launch).
-  - Inner clockwise blue progress ring around the Instant Replay tile starting at the top-left corner.
-  - Flat hero tile icons by default that crossfade to their glowing artwork while hovered or running (Instant Replay armed).
-  - Functional floating WinUI dropdown menus, 5-stop Replay Length timeline, and smooth eased transitions.
-  - **Recent Clips:** Click a clip card to open the `.mp4` directly in your default player, or click the folder button to reveal it in Explorer.
-  - Embedded official **Microsoft Fluent UI System Icons** (no external icon files needed at runtime).
 - **Customizable Global Hotkeys & Persistent Settings**
   - Rebind all 4 global shortcuts live in **Settings → Hotkeys** (with conflict detection, registration failure warnings, and **Reset defaults**).
   - All preferences are saved atomically to JSON on every change and on exit.
@@ -37,50 +33,6 @@ An open-source Windows gameplay recorder and **Instant Replay** app built with *
 | `Alt+F10` | Save Instant Replay snapshot |
 
 All shortcuts can be rebound in **Settings → Hotkeys** to any `Ctrl` / `Alt` / `Shift` combination or standalone function key (`F1`–`F12`).
-
-## Architecture
-
-```text
-  Windows Graphics Capture (BGRA frames) ──► stdin ─────┐
-                                                         ├──► FFmpeg (H.264 HW + AAC → MPEG-TS)
-  WASAPI Loopback + Mic (48 kHz s16le) ──► Named Pipe ──┘              │
-                                                                       ▼
-                                                                 TsDemuxer (PAT/PMT + GOPs)
-                                                                   │               │
-                                                                   ▼               ▼
-                                                           File Sink (.ts)   ReplayRingBuffer (RAM)
-                                                                   │               │
-                                                                   ▼               ▼
-                                                        FFmpeg -c copy      FFmpeg -c copy
-                                                          (.mp4 file)         (.mp4 file)
-```
-
-## Project Structure
-
-```text
-src/
-├── main.rs                 # GPUI bootstrap, native Mica window setup, Win32 style tweaks
-├── engine/
-│   ├── mod.rs              # RecorderEngine orchestration, shared capture/encode fan-out
-│   ├── audio.rs            # WASAPI loopback + mic capture, resampling, mixer, RMS meters
-│   ├── video.rs            # WGC monitor enumeration and BGRA frame capture
-│   ├── encoder.rs          # FFmpeg hardware encoder probing and Named Pipe audio server
-│   ├── mpegts.rs           # Incremental 188-byte MPEG-TS parser and GOP segmenter
-│   ├── ring_buffer.rs      # GOP-aligned rolling RAM ring buffer for Instant Replay
-│   ├── remux.rs            # Fast zero-re-encode MPEG-TS → MP4 remuxer
-│   ├── hotkeys.rs          # Global Win32 RegisterHotKey thread, live reload, conflict checks
-│   └── settings.rs         # Atomic JSON persistence and sanitization
-└── ui/
-    ├── mod.rs              # FluentCastApp view, lifecycle hooks, smart polling, animations
-    ├── banner.rs           # Top-left non-activating overlay banner for background saves
-    ├── components.rs       # Reusable RenderOnce Fluent 2 / WinUI 3 components
-    ├── titlebar.rs         # Custom 36px Mica titlebar and caption buttons
-    ├── main_page.rs        # Main page tiles, progress ring, Recent Clips, status footer
-    ├── settings_page.rs    # Settings page, dropdowns, Replay Length, Hotkeys, About
-    ├── i18n.rs             # English and Simplified Chinese (简体中文) string tables
-    ├── theme.rs            # System / Dark / Light Fluent 2 color tokens
-    └── icons.rs            # Embedded Fluent UI System Icon SVG asset registry
-```
 
 ## Prerequisites
 
@@ -114,7 +66,7 @@ cargo +stable-x86_64-pc-windows-gnu test --offline
 - **Settings file:** `%APPDATA%\Fluent Cast\config\settings.json`
 - **Default output folder:** `%USERPROFILE%\Videos\Fluent Cast\{Recordings,Replays}\` (changeable in **Settings → Output Folder**)
 
-## Third-Party Credits
+## Credits
 
 - **[GPUI](https://github.com/zed-industries/gpui)** — GPU-accelerated UI framework
 - **[windows-capture](https://github.com/NiiightmareXD/windows-capture)** — Windows Graphics Capture bindings
