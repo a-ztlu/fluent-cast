@@ -136,6 +136,9 @@ pub struct FluentCastApp {
     pub(super) replay_tile_hovered: bool,
     pub(super) record_hover_anim: f32,
     pub(super) replay_hover_anim: f32,
+    /// 0 = flat artwork, 1 = glowing artwork, for each hero tile's icon.
+    pub(super) record_glow_anim: f32,
+    pub(super) replay_glow_anim: f32,
     pub(super) display_replay_fill: f32,
     pub(super) display_sys_level: f32,
     pub(super) display_mic_level: f32,
@@ -393,6 +396,12 @@ impl FluentCastApp {
         } else {
             0.0
         };
+        // An armed replay opens with its icon already lit instead of fading in.
+        let replay_glow_anim = if initial_snap.is_replay_armed {
+            1.0
+        } else {
+            0.0
+        };
 
         let mut app = Self {
             engine,
@@ -427,6 +436,8 @@ impl FluentCastApp {
             replay_tile_hovered: false,
             record_hover_anim: 0.0,
             replay_hover_anim: 0.0,
+            record_glow_anim: 0.0,
+            replay_glow_anim,
             display_replay_fill: 0.0,
             display_sys_level: 0.0,
             display_mic_level: 0.0,
@@ -813,6 +824,25 @@ impl FluentCastApp {
         self.replay_hover_anim = next_rep_hover;
         animating |= moved_rec_hover || moved_rep_hover;
 
+        let glow_step = if dt > 0.0 { dt / 0.22 } else { 0.0 };
+        let rec_glow_target = if tile_shows_glow(self.record_tile_hovered, snap.is_recording) {
+            1.0
+        } else {
+            0.0
+        };
+        let rep_glow_target = if tile_shows_glow(self.replay_tile_hovered, snap.is_replay_armed) {
+            1.0
+        } else {
+            0.0
+        };
+        let (next_rec_glow, moved_rec_glow) =
+            step_toward(self.record_glow_anim, rec_glow_target, glow_step);
+        let (next_rep_glow, moved_rep_glow) =
+            step_toward(self.replay_glow_anim, rep_glow_target, glow_step);
+        self.record_glow_anim = next_rec_glow;
+        self.replay_glow_anim = next_rep_glow;
+        animating |= moved_rec_glow || moved_rep_glow;
+
         let target_fill = if snap.is_replay_armed && snap.replay_duration_secs > 0 {
             (snap.replay_buffered_secs / snap.replay_duration_secs as f32).clamp(0.0, 1.0)
         } else {
@@ -1164,6 +1194,12 @@ pub(super) fn smoothstep(x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// Whether a hero tile shows its glowing artwork: while hovered, or the whole
+/// time its own mode (recording / Instant Replay armed) is on.
+pub(super) fn tile_shows_glow(hovered: bool, mode_on: bool) -> bool {
+    hovered || mode_on
+}
+
 /// Selects hand-hinted native Windows UI fonts with explicit CJK fallback
 /// so Latin and Simplified Chinese glyphs stay crisp under grayscale AA.
 pub(super) fn ui_font(lang: Language) -> Font {
@@ -1219,6 +1255,15 @@ mod tests {
         assert!((mid.g - 0.25).abs() < 1e-5);
         assert!((mid.a - 0.5).abs() < 1e-5);
         assert!((smoothstep(0.5) - 0.5).abs() < 1e-5);
+    }
+
+    #[test]
+    fn tile_glow_needs_hover_or_its_mode_on() {
+        // Flat only when the tile is neither hovered nor running.
+        assert!(!tile_shows_glow(false, false));
+        assert!(tile_shows_glow(true, false));
+        assert!(tile_shows_glow(false, true));
+        assert!(tile_shows_glow(true, true));
     }
 
     #[test]

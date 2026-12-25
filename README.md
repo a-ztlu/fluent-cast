@@ -19,6 +19,7 @@ An open-source Windows gameplay recorder and **Instant Replay** app built with *
 - **Fluent Design 2 / WinUI 3 Interface (`gpui 0.3.0` + `gpui_platform 0.3.0`)**
   - Compact two-page portrait layout (**Main** & **Settings**) with native Windows 11 **Mica** backdrop, custom titlebar (Minimize & Close only), `System` / `Dark` / `Light` theme support, and **English / 简体中文** localization (auto-detects Windows display language on first launch).
   - Inner clockwise blue progress ring around the Instant Replay tile starting at the top-left corner.
+  - Flat hero tile icons by default that crossfade to their glowing artwork while hovered or running (Instant Replay armed).
   - Functional floating WinUI dropdown menus, 5-stop Replay Length timeline, and smooth eased transitions.
   - **Recent Clips:** Click a clip card to open the `.mp4` directly in your default player, or click the folder button to reveal it in Explorer.
   - Embedded official **Microsoft Fluent UI System Icons** (no external icon files needed at runtime).

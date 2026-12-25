@@ -1,8 +1,9 @@
 //! Portrait Main page view for Fluent Cast.
-//! Renders the Record and Instant Replay hero tiles (with full-color glowing
-//! SVG icons and top-left clockwise blue progress strip), contextual Save
-//! Replay bar, framed collapsible Recent Clips card (direct `.mp4` playback
-//! and Explorer reveal), and full-width status footer with quick audio toggles.
+//! Renders the Record and Instant Replay hero tiles (with full-color SVG icons
+//! that light up while hovered or running, and top-left clockwise blue progress
+//! strip), contextual Save Replay bar, framed collapsible Recent Clips card
+//! (direct `.mp4` playback and Explorer reveal), and full-width status footer
+//! with quick audio toggles.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,9 +18,9 @@ use crate::engine::{format_bytes, format_duration, ClipKind, EngineSnapshot, Sta
 use super::components::InfoBar;
 use super::i18n::Strings;
 use super::icons::{
-    color_svg_icon, fluent_icon, ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_CHEVRON_UP,
-    ICON_DESKTOP, ICON_FOLDER, ICON_MIC, ICON_RECORD_GLOW, ICON_RECORD_STOP, ICON_REPLAY_GLOW,
-    ICON_SAVE, ICON_SETTINGS, ICON_SPEAKER, ICON_VIDEO_CLIP,
+    fluent_icon, glow_svg_icon, ICON_CHEVRON_DOWN, ICON_CHEVRON_RIGHT, ICON_CHEVRON_UP,
+    ICON_DESKTOP, ICON_FOLDER, ICON_MIC, ICON_RECORD_GLOW, ICON_RECORD_NOGLOW, ICON_RECORD_STOP,
+    ICON_REPLAY_GLOW, ICON_REPLAY_NOGLOW, ICON_SAVE, ICON_SETTINGS, ICON_SPEAKER, ICON_VIDEO_CLIP,
 };
 use super::settings_page::display_dropdown_items;
 use super::theme::FluentTheme;
@@ -112,7 +113,9 @@ impl FluentCastApp {
         let sys_on = snap.audio_source.includes_system();
         let fill_ratio = self.display_replay_fill;
         let record_glow = self.color_svg_image(ICON_RECORD_GLOW, 62.0, scale_factor, cx);
+        let record_flat = self.color_svg_image(ICON_RECORD_NOGLOW, 62.0, scale_factor, cx);
         let replay_glow = self.color_svg_image(ICON_REPLAY_GLOW, 56.0, scale_factor, cx);
+        let replay_flat = self.color_svg_image(ICON_REPLAY_NOGLOW, 56.0, scale_factor, cx);
 
         let status_text = if is_rec && armed {
             s.status_rec_and_replay(
@@ -293,12 +296,14 @@ impl FluentCastApp {
                                                         )
                                                         .into_any_element()
                                                     } else {
-                                                        color_svg_icon(
+                                                        glow_svg_icon(
+                                                            record_flat,
+                                                            ICON_RECORD_NOGLOW,
                                                             record_glow,
                                                             ICON_RECORD_GLOW,
+                                                            self.record_glow_anim,
                                                             62.0,
                                                         )
-                                                        .into_any_element()
                                                     }),
                                             )
                                             .child(
@@ -424,9 +429,12 @@ impl FluentCastApp {
                                                     .flex()
                                                     .items_center()
                                                     .justify_center()
-                                                    .child(color_svg_icon(
+                                                    .child(glow_svg_icon(
+                                                        replay_flat,
+                                                        ICON_REPLAY_NOGLOW,
                                                         replay_glow,
                                                         ICON_REPLAY_GLOW,
+                                                        self.replay_glow_anim,
                                                         56.0,
                                                     )),
                                             )

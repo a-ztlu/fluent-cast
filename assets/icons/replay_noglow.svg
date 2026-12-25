@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <!-- Primary diagonal cyan -> sky blue -> deep royal blue gradient -->
+    <linearGradient id="stroke-main" x1="36" y1="36" x2="218" y2="218" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5CF3F8"/>
+      <stop offset="28%" stop-color="#33CBF2"/>
+      <stop offset="60%" stop-color="#2293EE"/>
+      <stop offset="86%" stop-color="#1A5DC9"/>
+      <stop offset="100%" stop-color="#1643A2"/>
+    </linearGradient>
+
+    <!-- Deeper gradient for the bottom-left arc tail -->
+    <linearGradient id="stroke-bottom" x1="40" y1="126" x2="158" y2="214" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4EEBF6"/>
+      <stop offset="45%" stop-color="#26ABF1"/>
+      <stop offset="100%" stop-color="#1851B8"/>
+    </linearGradient>
+
+    <!-- Clock hands gradient -->
+    <linearGradient id="stroke-clock" x1="116" y1="82" x2="166" y2="142" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#47E2F4"/>
+      <stop offset="55%" stop-color="#269DF0"/>
+      <stop offset="100%" stop-color="#1B66D1"/>
+    </linearGradient>
+
+    <!-- Subtle top-left glossy highlight along rounded pill strokes -->
+    <linearGradient id="stroke-gloss" x1="40" y1="40" x2="208" y2="208" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E8FFFF" stop-opacity="0.62"/>
+      <stop offset="45%" stop-color="#94F2FF" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#3AB5FA" stop-opacity="0.06"/>
+    </linearGradient>
+
+    <!-- Faceted 3D mouse cursor gradients -->
+    <linearGradient id="cursor-upper" x1="165" y1="164" x2="216" y2="192" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="42%" stop-color="#C6F3FF"/>
+      <stop offset="100%" stop-color="#58C4FC"/>
+    </linearGradient>
+
+    <linearGradient id="cursor-lower" x1="167" y1="168" x2="195" y2="218" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E8FAFF"/>
+      <stop offset="35%" stop-color="#6DD5FF"/>
+      <stop offset="78%" stop-color="#2D9AF6"/>
+      <stop offset="100%" stop-color="#1B74E0"/>
+    </linearGradient>
+
+    <linearGradient id="cursor-rim" x1="165" y1="165" x2="216" y2="216" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95"/>
+      <stop offset="45%" stop-color="#6ED3FF" stop-opacity="0.75"/>
+      <stop offset="100%" stop-color="#1A6FD8" stop-opacity="0.90"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Main ring, arrowhead, and clock hands -->
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Subtle inner-bottom depth shadows -->
+    <g transform="translate(0, 1.8)" stroke="#0E3484" stroke-opacity="0.26" stroke-width="16">
+      <path d="M 206.6 163.0 A 86 86 0 0 0 58.4 77.5"/>
+      <path d="M 58.4 42.0 L 58.4 77.5 L 94.0 77.5"/>
+      <path d="M 42.0 128.0 A 86 86 0 0 0 148.8 211.4"/>
+      <path d="M 123 86 L 123 134 L 160 134"/>
+    </g>
+
+    <!-- Primary strokes -->
+    <path d="M 206.6 163.0 A 86 86 0 0 0 58.4 77.5" stroke="url(#stroke-main)" stroke-width="16"/>
+    <path d="M 58.4 42.0 L 58.4 77.5 L 94.0 77.5" stroke="url(#stroke-main)" stroke-width="16"/>
+    <path d="M 42.0 128.0 A 86 86 0 0 0 148.8 211.4" stroke="url(#stroke-bottom)" stroke-width="16"/>
+    <path d="M 123 86 L 123 134 L 160 134" stroke="url(#stroke-clock)" stroke-width="16"/>
+
+    <!-- Glossy inner sheen following the exact concentric curves -->
+    <g stroke="url(#stroke-gloss)" stroke-width="4.4">
+      <path d="M 204.2 162.0 A 83.4 83.4 0 0 0 60.5 79.0"/>
+      <path d="M 56.8 45.0 L 56.8 75.8 L 89.0 75.8"/>
+      <path d="M 43.8 131.5 A 83.4 83.4 0 0 0 144.8 209.2"/>
+      <path d="M 121.4 88.5 L 121.4 132.4 L 156.5 132.4"/>
+    </g>
+  </g>
+
+  <!-- Faceted 3D mouse cursor at bottom-right -->
+  <g stroke-linejoin="round" stroke-linecap="round">
+    <!-- Subtle dark shadow under cursor -->
+    <path transform="translate(0.8, 2.0)" fill="#0E3484" fill-opacity="0.20"
+      d="M 168 167
+         Q 166.5 164.5 170 165.8
+         L 214.5 182
+         Q 219 183.6 216.2 187.4
+         L 196.2 197.2
+         L 186.8 217
+         Q 184 221.2 180.8 216
+         Z"/>
+
+    <!-- Upper/right bright icy facet -->
+    <path fill="url(#cursor-upper)"
+      d="M 168 167
+         Q 166.5 164.5 170 165.8
+         L 214.5 182
+         Q 219 183.6 216.2 187.4
+         L 195.8 197.0
+         Z"/>
+
+    <!-- Lower/left blue facet -->
+    <path fill="url(#cursor-lower)"
+      d="M 168 167
+         L 195.8 197.0
+         L 186.8 217
+         Q 184 221.2 180.8 216
+         L 167.2 169.8
+         Q 166.5 167.4 168 167
+         Z"/>
+
+    <!-- Center ridge highlight + soft rim outline -->
+    <path fill="none" stroke="url(#cursor-rim)" stroke-width="1.8"
+      d="M 168 167
+         Q 166.5 164.5 170 165.8
+         L 214.5 182
+         Q 219 183.6 216.2 187.4
+         L 195.8 197.0
+         L 186.8 217
+         Q 184 221.2 180.8 216
+         Z"/>
+    <line x1="168.4" y1="167.4" x2="195.8" y2="197.0" stroke="#FFFFFF" stroke-opacity="0.75" stroke-width="1.5"/>
+  </g>
+</svg>

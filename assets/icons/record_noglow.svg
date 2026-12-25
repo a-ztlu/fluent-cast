@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- Crisp outer ring where the glow edition's halo peaks, with no falloff -->
+  <circle cx="128" cy="128" r="83" fill="none" stroke="#FF2C30" stroke-width="12"/>
+
+  <!-- Crisp center record dot -->
+  <circle cx="128" cy="128" r="56" fill="#FF2C30"/>
+</svg>
