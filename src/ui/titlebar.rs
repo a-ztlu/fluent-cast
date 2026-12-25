@@ -17,6 +17,15 @@ use super::{lerp_rgba, smoothstep, FluentCastApp, Page};
 /// Slot of the brand icon left of the title. The artwork fills about 86% of it;
 /// the rest is the icon's own margin around the glass panes.
 const TITLEBAR_LOGO_SIZE: f32 = 22.0;
+/// Left edge the artwork of the logo lines up with: the 16px gutter of the page content.
+const TITLEBAR_LOGO_LEFT: f32 = 16.0;
+/// Share of the slot that is empty left of the artwork (67 of the 960 units of
+/// the cropped canvas, see `icons.rs`).
+const TITLEBAR_LOGO_SIDE_MARGIN: f32 = 67.0 / 960.0;
+/// The title is raised 1px, and its capitals are centred a further 0.6px above
+/// their line box. The logo is raised by the same amount so it lines up with
+/// the capitals rather than with the row.
+const TITLEBAR_LOGO_RAISE: f32 = 1.6;
 
 impl FluentCastApp {
     /// Seamless 36px Windows 11 Mica titlebar with Minimize & Close only (no Maximize).
@@ -70,7 +79,12 @@ impl FluentCastApp {
                         div()
                             .flex_1()
                             .h_full()
-                            .when(!on_settings, |el| el.pl_3p5())
+                            .when(!on_settings, |el| {
+                                el.pl(px(
+                                    TITLEBAR_LOGO_LEFT
+                                        - TITLEBAR_LOGO_SIZE * TITLEBAR_LOGO_SIDE_MARGIN,
+                                ))
+                            })
                             .when(on_settings, |el| el.pl_1())
                             .flex()
                             .flex_row()
@@ -80,16 +94,22 @@ impl FluentCastApp {
                             .gap_1p5()
                             .window_control_area(WindowControlArea::Drag)
                             .when(!on_settings, |el| {
-                                el.child(color_svg_icon(
-                                    self.color_svg_image(
-                                        ICON_BRAND_LOGO_SMALL,
-                                        TITLEBAR_LOGO_SIZE,
-                                        scale_factor,
-                                        cx,
-                                    ),
-                                    ICON_BRAND_LOGO_SMALL,
-                                    TITLEBAR_LOGO_SIZE,
-                                ))
+                                el.child(
+                                    div()
+                                        .relative()
+                                        .top(px(-TITLEBAR_LOGO_RAISE))
+                                        .size(px(TITLEBAR_LOGO_SIZE))
+                                        .child(color_svg_icon(
+                                            self.color_svg_image(
+                                                ICON_BRAND_LOGO_SMALL,
+                                                TITLEBAR_LOGO_SIZE,
+                                                scale_factor,
+                                                cx,
+                                            ),
+                                            ICON_BRAND_LOGO_SMALL,
+                                            TITLEBAR_LOGO_SIZE,
+                                        )),
+                                )
                             })
                             .child(
                                 div()
