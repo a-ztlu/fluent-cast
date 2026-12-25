@@ -41,6 +41,12 @@ pub struct FluentTheme {
     /// WinUI 3 `SurfaceStrokeColorFlyout` used by the ToolTip border.
     pub tooltip_border: Rgba,
     pub tooltip_text: Rgba,
+    /// WinUI 3 `ControlStrongFillColorDefault`: the ScrollBar thumb, which
+    /// keeps this color when hovered and dragged.
+    pub scrollbar_thumb: Rgba,
+    /// Stand-in for the acrylic `ScrollBarTrackFill`, shown while the
+    /// scrollbar is expanded.
+    pub scrollbar_track: Rgba,
 }
 
 impl FluentTheme {
@@ -92,6 +98,8 @@ impl FluentTheme {
             tooltip_bg: rgba(0x2C2C2CFF),
             tooltip_border: rgba(0x33000000),
             tooltip_text: rgba(0xFFFFFFFF),
+            scrollbar_thumb: rgba(0xFFFFFF8B),
+            scrollbar_track: rgba(0xFFFFFF14),
         }
     }
 
@@ -126,6 +134,8 @@ impl FluentTheme {
             tooltip_bg: rgba(0xF3F3F3FF),
             tooltip_border: rgba(0x0F000000),
             tooltip_text: rgba(0x000000E4),
+            scrollbar_thumb: rgba(0x00000072),
+            scrollbar_track: rgba(0x0000000D),
         }
     }
 }

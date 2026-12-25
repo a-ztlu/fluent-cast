@@ -9,6 +9,7 @@ mod components;
 mod i18n;
 mod icons;
 mod main_page;
+mod scrollbar;
 mod settings_page;
 mod theme;
 mod titlebar;
@@ -29,8 +30,8 @@ use gpui::{
     actions, div, ease_out_quint, font, point, prelude::*, px, Animation, AnimationExt as _,
     AnyWindowHandle, App, Bounds, Context, DevicePixels, FocusHandle, Focusable, Font,
     FontFallbacks, KeyDownEvent, LineCap, LineJoin, MouseButton, PathBuilder, PathStyle, Pixels,
-    Render, RenderImage, Rgba, SharedString, StrokeOptions, Subscription, SvgSize, Window,
-    WindowAppearance,
+    Render, RenderImage, Rgba, ScrollHandle, SharedString, StrokeOptions, Subscription, SvgSize,
+    Window, WindowAppearance,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::Foundation::HWND;
@@ -45,6 +46,7 @@ use crate::engine::hotkeys::{
 };
 use crate::engine::settings::Language;
 use crate::engine::{EngineSnapshot, RecorderEngine, StatusEvent};
+use scrollbar::SmoothScroll;
 use theme::FluentTheme;
 
 actions!(fluent_cast, [Cancel]);
@@ -142,6 +144,20 @@ pub struct FluentCastApp {
     pub(super) recent_anim_seq: u64,
     pub(super) audio_test_anim_seq: u64,
     pub(super) save_bar_anim_seq: u64,
+    // Settings page scrolling
+    pub(super) settings_scroll: ScrollHandle,
+    settings_smooth_scroll: SmoothScroll,
+    /// Scroll range from the last layout; negative until the page has one.
+    pub(super) settings_scroll_range: f32,
+    pub(super) scrollbar_hovered: bool,
+    /// While the thumb is dragged: where along it it was grabbed, in px.
+    pub(super) scrollbar_drag: Option<f32>,
+    pub(super) scrollbar_expand: f32,
+    pub(super) scrollbar_opacity: f32,
+    pub(super) scrollbar_active_until: Option<Instant>,
+    /// Whether the scrollbar was already shown when the Settings page opened.
+    pub(super) scrollbar_page_open: bool,
+    pub(super) _scrollbar_hide_task: Option<gpui::Task<()>>,
     is_window_active: bool,
     pub(super) window_active_anim: f32,
     last_window_appearance: WindowAppearance,
@@ -419,6 +435,16 @@ impl FluentCastApp {
             recent_anim_seq: 0,
             audio_test_anim_seq: 0,
             save_bar_anim_seq: 0,
+            settings_scroll: ScrollHandle::new(),
+            settings_smooth_scroll: SmoothScroll::default(),
+            settings_scroll_range: 0.0,
+            scrollbar_hovered: false,
+            scrollbar_drag: None,
+            scrollbar_expand: 0.0,
+            scrollbar_opacity: 0.0,
+            scrollbar_active_until: None,
+            scrollbar_page_open: false,
+            _scrollbar_hide_task: None,
             is_window_active,
             window_active_anim,
             last_window_appearance,
@@ -479,6 +505,7 @@ impl FluentCastApp {
             self.cancel_listening_hotkey();
             self.record_tile_hovered = false;
             self.replay_tile_hovered = false;
+            self.scrollbar_drag = None;
         }
         true
     }
@@ -723,7 +750,7 @@ impl FluentCastApp {
         }
     }
 
-    fn step_animations(&mut self, snap: &EngineSnapshot, window: &mut Window) {
+    fn step_animations(&mut self, snap: &EngineSnapshot, window: &mut Window, cx: &mut Context<Self>) {
         let now = Instant::now();
         let dt = now
             .saturating_duration_since(self.last_frame_at)
@@ -829,6 +856,8 @@ impl FluentCastApp {
         self.display_mic_level = next_mic_lvl;
         animating |= moved_sys_lvl || moved_mic_lvl;
 
+        animating |= self.step_settings_scroll(dt, cx);
+
         if animating {
             window.request_animation_frame();
         }
@@ -845,7 +874,7 @@ impl Render for FluentCastApp {
         let snap = self.engine.snapshot();
         self.last_engine_revision = self.engine.revision();
         crate::set_min_window_height(self.min_window_height().ceil() as i32);
-        self.step_animations(&snap, window);
+        self.step_animations(&snap, window, cx);
         let t = FluentTheme::resolve(snap.theme_mode, window.appearance());
         self.sync_dwm_dark_mode(t.is_dark, window);
 
@@ -1111,7 +1140,7 @@ pub(super) fn open_folder_in_explorer(dir: &Path) {
         .spawn();
 }
 
-fn step_toward(current: f32, target: f32, max_delta: f32) -> (f32, bool) {
+pub(super) fn step_toward(current: f32, target: f32, max_delta: f32) -> (f32, bool) {
     let diff = target - current;
     if diff.abs() <= max_delta || diff.abs() < 0.001 {
         (target, (target - current).abs() >= 0.001)

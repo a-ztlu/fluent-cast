@@ -482,17 +482,12 @@ impl FluentCastApp {
         let sys_entity = cx.entity().downgrade();
         let mic_entity = cx.entity().downgrade();
 
-        div()
+        let scroll_content = div()
             .id("settings-scroll")
             .flex_1()
             .w_full()
             .overflow_y_scroll()
-            .on_scroll(cx.listener(|this, _, _, cx| {
-                if this.open_dropdown.is_some() {
-                    this.close_dropdown(cx);
-                    cx.notify();
-                }
-            }))
+            .track_scroll(&self.settings_scroll)
             .px_4()
             .pt_1()
             .pb_5()
@@ -1252,6 +1247,19 @@ impl FluentCastApp {
                         .truncating_description(snap.language),
                     ),
             )
+            .into_any_element();
+
+        // The scrollbar overlays the scroll area, inside its side padding, so
+        // the cards keep their width.
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(scroll_content)
+            .child(self.render_settings_scrollbar(t, cx))
             .into_any_element()
     }
 }
