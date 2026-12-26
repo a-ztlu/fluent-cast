@@ -46,7 +46,7 @@ use crate::engine::hotkeys::{
 };
 use crate::engine::settings::Language;
 use crate::engine::{EngineSnapshot, RecorderEngine, StatusEvent};
-use scrollbar::SmoothScroll;
+use scrollbar::{SmoothScroll, ThumbDrag};
 use theme::FluentTheme;
 
 actions!(fluent_cast, [Cancel]);
@@ -155,8 +155,8 @@ pub struct FluentCastApp {
     /// Scroll range from the last layout; negative until the page has one.
     pub(super) settings_scroll_range: f32,
     pub(super) scrollbar_hovered: bool,
-    /// While the thumb is dragged: where along it it was grabbed, in px.
-    pub(super) scrollbar_drag: Option<f32>,
+    /// The thumb's drag, while the pointer holds it.
+    pub(super) scrollbar_drag: ThumbDrag,
     pub(super) scrollbar_expand: f32,
     pub(super) scrollbar_opacity: f32,
     pub(super) scrollbar_active_until: Option<Instant>,
@@ -452,7 +452,7 @@ impl FluentCastApp {
             settings_smooth_scroll: SmoothScroll::default(),
             settings_scroll_range: 0.0,
             scrollbar_hovered: false,
-            scrollbar_drag: None,
+            scrollbar_drag: ThumbDrag::default(),
             scrollbar_expand: 0.0,
             scrollbar_opacity: 0.0,
             scrollbar_active_until: None,
@@ -518,7 +518,9 @@ impl FluentCastApp {
             self.cancel_listening_hotkey();
             self.record_tile_hovered = false;
             self.replay_tile_hovered = false;
-            self.scrollbar_drag = None;
+            // Switched away mid-drag: the release lands in another window, so
+            // the drag ends here rather than at that release.
+            self.scrollbar_drag.end();
         }
         true
     }
@@ -885,7 +887,7 @@ impl FluentCastApp {
         self.display_mic_level = next_mic_lvl;
         animating |= moved_sys_lvl || moved_mic_lvl;
 
-        animating |= self.step_settings_scroll(dt, cx);
+        animating |= self.step_settings_scroll(dt, window.is_window_hovered(), cx);
 
         if animating {
             window.request_animation_frame();
@@ -958,6 +960,13 @@ impl Render for FluentCastApp {
             // Keep focus tracking and keyboard handlers off the outer root so
             // Windows titlebar drag, Minimize, and Close hit-testing stay intact.
             .child(animated_body)
+            // While the Settings scrollbar's thumb is dragged, the pointer goes
+            // wherever the user carries it, over the titlebar too. This cover
+            // keeps whatever is under it from reacting: no hover, tooltip or
+            // click, and the caption buttons neither highlight nor answer.
+            .when(self.scrollbar_drag.is_active(), |root| {
+                root.child(div().absolute().inset_0().occlude())
+            })
     }
 }
 

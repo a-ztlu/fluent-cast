@@ -8,8 +8,8 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, point, prelude::*, px, AnyElement, Context, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, ScrollEvent, Window,
+    canvas, div, point, prelude::*, px, AnyElement, Bounds, Context, DispatchPhase, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, WeakEntity, Window,
 };
 
 use super::theme::FluentTheme;
@@ -129,6 +129,133 @@ pub fn scroll_offset_for_thumb(thumb_top: f32, viewport_height: f32, max_offset:
     ((thumb_top / travel).clamp(0.0, 1.0)) * max_offset
 }
 
+/// Whether the pointer at `position` is on the scrollbar lane: the right
+/// `SCROLLBAR_WIDTH` px of the scroll `area`.
+pub fn on_lane(position: Point<Pixels>, area: Bounds<Pixels>) -> bool {
+    position.x >= area.right() - px(SCROLLBAR_WIDTH) && area.contains(&position)
+}
+
+/// What a left press does to the scrollbar.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LanePress {
+    /// Nothing: the press was off the lane, or the content does not scroll.
+    None,
+    /// The thumb was grabbed `grab` px below its top, and is dragged from
+    /// there.
+    Thumb { grab: f32 },
+    /// The track was pressed above or below the thumb: the page scrolls by
+    /// `delta` px, one viewport toward the press.
+    Track { delta: f32 },
+}
+
+/// What a left press at `position` does to the scrollbar of a scroll `area`
+/// that shows `offset` px of content scrolling at most `max_offset` px.
+pub fn press_on_lane(
+    position: Point<Pixels>,
+    area: Bounds<Pixels>,
+    offset: f32,
+    max_offset: f32,
+) -> LanePress {
+    if !on_lane(position, area) {
+        return LanePress::None;
+    }
+    let viewport_height = f32::from(area.size.height);
+    let Some(thumb) = scroll_thumb(viewport_height, offset, max_offset) else {
+        return LanePress::None;
+    };
+    let y = f32::from(position.y - area.origin.y);
+    if (thumb.top..=thumb.top + thumb.height).contains(&y) {
+        LanePress::Thumb {
+            grab: y - thumb.top,
+        }
+    } else if y < thumb.top {
+        LanePress::Track {
+            delta: -viewport_height,
+        }
+    } else {
+        LanePress::Track {
+            delta: viewport_height,
+        }
+    }
+}
+
+/// What a pointer move did to a thumb drag.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DragMove {
+    /// No drag was under way.
+    Idle,
+    /// The pointer carried the thumb to this offset, in px.
+    At(f32),
+    /// The drag is over: the button was found up, so its release went unseen,
+    /// or there is no thumb left to drag.
+    Released,
+}
+
+/// The Settings scrollbar's thumb drag, while there is one. A drag follows the
+/// pointer wherever it goes, over the cards and off the window alike: only how
+/// far down the scroll area the pointer is counts. It ends when the left
+/// button is released, wherever that is.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct ThumbDrag(Option<f32>);
+
+impl ThumbDrag {
+    pub fn is_active(&self) -> bool {
+        self.0.is_some()
+    }
+
+    /// Drags the thumb from `grab` px below its top.
+    pub fn start(&mut self, grab: f32) {
+        self.0 = Some(grab);
+    }
+
+    /// Moves the pointer to `position` over a scroll `area` that scrolls at
+    /// most `max_offset` px, with the left button down (`pressed`) or not.
+    pub fn pointer_moved(
+        &mut self,
+        pressed: bool,
+        position: Point<Pixels>,
+        area: Bounds<Pixels>,
+        max_offset: f32,
+    ) -> DragMove {
+        let Some(grab) = self.0 else {
+            return DragMove::Idle;
+        };
+        // Released over a window that took the pointer with it, so that the
+        // scrollbar never saw the mouse-up: the drag ends at the first move.
+        if !pressed {
+            self.end();
+            return DragMove::Released;
+        }
+        let viewport_height = f32::from(area.size.height);
+        let Some(thumb) = scroll_thumb(viewport_height, 0.0, max_offset) else {
+            // Nothing left to scroll (the window grew to fit the content), so
+            // nothing left to drag.
+            self.end();
+            return DragMove::Released;
+        };
+        let y = f32::from(position.y - area.origin.y);
+        let top = (y - grab).clamp(0.0, viewport_height - thumb.height);
+        DragMove::At(scroll_offset_for_thumb(top, viewport_height, max_offset))
+    }
+
+    /// Ends the drag. Returns whether there was one.
+    pub fn end(&mut self) -> bool {
+        self.0.take().is_some()
+    }
+
+    /// Ends the drag unless it can still run: a thumb is dragged only while
+    /// `page` shows in the active window. A drag that outlives either (the
+    /// window was switched away mid-drag, so its release went elsewhere) ends
+    /// here. Returns whether one ended.
+    pub fn retain(&mut self, page: Page, window_active: bool) -> bool {
+        if page == Page::Settings && window_active {
+            false
+        } else {
+            self.end()
+        }
+    }
+}
+
 impl FluentCastApp {
     /// Thumb of the Settings scrollbar for the layout of the last frame.
     fn settings_scroll_thumb(&self) -> Option<ScrollThumb> {
@@ -179,81 +306,95 @@ impl FluentCastApp {
         }));
     }
 
-    /// Press on the scrollbar lane: the thumb is dragged from where it was
-    /// grabbed, the track pages one viewport toward the click.
-    fn grab_scrollbar(
-        &mut self,
-        event: &MouseDownEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let bounds = self.settings_scroll.bounds();
-        let viewport_height = f32::from(bounds.size.height);
-        let max = self.settings_scroll_max();
-        let y = f32::from(event.position.y) - f32::from(bounds.top());
-        let offset = -f32::from(self.settings_scroll.offset().y);
-        if let Some(thumb) = scroll_thumb(viewport_height, offset, max) {
-            if y >= thumb.top && y <= thumb.top + thumb.height {
-                self.scrollbar_drag = Some(y - thumb.top);
-            } else {
-                let page = if y < thumb.top {
-                    -viewport_height
-                } else {
-                    viewport_height
-                };
-                self.scroll_settings(page, true, cx);
-                return;
+    /// Registers the scrollbar's pointer listeners for the frame being
+    /// painted. They go on the window rather than on the lane: the lane is
+    /// 10px wide, far too narrow to follow a drag across, and a drag has to
+    /// keep tracking the pointer over the cards and off the window, and end
+    /// on a release anywhere. The capture phase puts them ahead of every
+    /// element's own listeners.
+    fn listen_for_scrollbar_input(entity: &WeakEntity<Self>, window: &mut Window) {
+        let entity = entity.clone();
+        let on_press = entity.clone();
+        window.on_mouse_event(move |event: &MouseDownEvent, phase, _window, cx| {
+            if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                let _ = on_press.update(cx, |this, cx| this.press_scrollbar(event, cx));
             }
-        }
-        self.keep_scrollbar_visible(cx);
-        cx.notify();
+        });
+        let on_move = entity.clone();
+        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _window, cx| {
+            if phase == DispatchPhase::Capture {
+                let _ = on_move.update(cx, |this, cx| this.move_scrollbar_pointer(event, cx));
+            }
+        });
+        window.on_mouse_event(move |event: &MouseUpEvent, phase, _window, cx| {
+            if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                let _ = entity.update(cx, |this, cx| this.release_scrollbar(cx));
+            }
+        });
     }
 
-    fn drag_scrollbar(
-        &mut self,
-        event: &MouseMoveEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !event.dragging() {
-            // Released out of sight of the scrollbar: the drag ends now.
-            if self.scrollbar_drag.take().is_some() {
+    /// Left press on the lane: the thumb is dragged from where it was
+    /// grabbed, the track pages one viewport toward the press.
+    fn press_scrollbar(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        let area = self.settings_scroll.bounds();
+        if !on_lane(event.position, area) {
+            return;
+        }
+        // On the lane, whether or not the pointer ever moved onto it.
+        self.scrollbar_hovered = true;
+        let offset = -f32::from(self.settings_scroll.offset().y);
+        match press_on_lane(event.position, area, offset, self.settings_scroll_max()) {
+            LanePress::None => {}
+            LanePress::Thumb { grab } => {
+                self.scrollbar_drag.start(grab);
+                self.keep_scrollbar_visible(cx);
                 cx.notify();
             }
-            return;
+            LanePress::Track { delta } => self.scroll_settings(delta, true, cx),
         }
-        let Some(grab) = self.scrollbar_drag else {
-            return;
-        };
-        let bounds = self.settings_scroll.bounds();
-        let viewport_height = f32::from(bounds.size.height);
-        let max = self.settings_scroll_max();
-        let Some(thumb) = scroll_thumb(viewport_height, 0.0, max) else {
-            return;
-        };
-        let top = (f32::from(event.position.y) - f32::from(bounds.top()) - grab)
-            .clamp(0.0, viewport_height - thumb.height);
-        let offset = scroll_offset_for_thumb(top, viewport_height, max);
-        self.settings_smooth_scroll.jump_to(offset);
-        self.show_settings_scroll_offset(offset);
-        self.keep_scrollbar_visible(cx);
-        cx.notify();
     }
 
-    fn end_scrollbar_drag(
-        &mut self,
-        _event: &MouseUpEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.scrollbar_drag.take().is_some() {
+    /// Pointer move, anywhere in the window: the lane is hovered exactly while
+    /// the pointer is on it, and a thumb drag follows the pointer until the
+    /// button is released.
+    fn move_scrollbar_pointer(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let area = self.settings_scroll.bounds();
+        let hovered = on_lane(event.position, area);
+        let moved = self.scrollbar_drag.pointer_moved(
+            event.dragging(),
+            event.position,
+            area,
+            self.settings_scroll_max(),
+        );
+        if let DragMove::At(offset) = moved {
+            self.settings_smooth_scroll.jump_to(offset);
+            self.show_settings_scroll_offset(offset);
+            self.keep_scrollbar_visible(cx);
+        }
+        // A drag that just ended redraws too: it was what kept the scrollbar
+        // up and the cards covered.
+        let redraw = hovered != self.scrollbar_hovered || !matches!(moved, DragMove::Idle);
+        self.scrollbar_hovered = hovered;
+        if redraw {
+            cx.notify();
+        }
+    }
+
+    /// Left release, anywhere: it ends a thumb drag.
+    fn release_scrollbar(&mut self, cx: &mut Context<Self>) {
+        if self.scrollbar_drag.end() {
             cx.notify();
         }
     }
 
     /// Advances the Settings scroll glide and the scrollbar's expand and fade.
     /// Returns whether anything is still moving.
-    pub(super) fn step_settings_scroll(&mut self, dt: f32, cx: &mut Context<Self>) -> bool {
+    pub(super) fn step_settings_scroll(
+        &mut self,
+        dt: f32,
+        window_hovered: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if self.page == Page::Settings {
             // A page that scrolls shows its scrollbar once on the way in, so
             // it does not look fixed until the first wheel notch.
@@ -263,11 +404,17 @@ impl FluentCastApp {
                 self.settings_scroll_range = -1.0;
                 self.keep_scrollbar_visible(cx);
             }
+            // The pointer leaving the window reaches no mouse listener on
+            // Windows (gpui only lowers this flag and redraws), so the lane
+            // stops being hovered here rather than when the pointer returns.
+            if !window_hovered {
+                self.scrollbar_hovered = false;
+            }
         } else {
             self.scrollbar_page_open = false;
             self.scrollbar_hovered = false;
-            self.scrollbar_drag = None;
         }
+        self.scrollbar_drag.retain(self.page, self.is_window_active);
 
         let max = self.settings_scroll_max();
         let mut moving = self.settings_smooth_scroll.step(dt, max);
@@ -284,7 +431,7 @@ impl FluentCastApp {
         }
 
         let overflowing = max > 0.0;
-        let active = self.scrollbar_hovered || self.scrollbar_drag.is_some();
+        let active = self.scrollbar_hovered || self.scrollbar_drag.is_active();
         let visible = self.page == Page::Settings
             && overflowing
             && (active
@@ -322,6 +469,7 @@ impl FluentCastApp {
         let expand = smoothstep(self.scrollbar_expand);
         let thumb_width =
             THUMB_COLLAPSED_WIDTH + (SCROLLBAR_WIDTH - THUMB_COLLAPSED_WIDTH) * expand;
+        let entity = cx.entity().downgrade();
 
         div()
             .id("settings-scroll-overlay")
@@ -342,25 +490,25 @@ impl FluentCastApp {
                 };
                 this.scroll_settings(-f32::from(steps), !event.delta.precise(), cx);
             }))
+            // The window-wide pointer listeners live here (see
+            // [`Self::listen_for_scrollbar_input`]); the lane below only
+            // draws.
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |_, _, window, _| Self::listen_for_scrollbar_input(&entity, window),
+                )
+                .absolute()
+                .inset_0(),
+            )
             .child(
                 div()
-                    .id("settings-scrollbar")
                     .absolute()
                     .top_0()
                     .bottom_0()
                     .right_0()
                     .w(px(SCROLLBAR_WIDTH))
                     .opacity(self.scrollbar_opacity)
-                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                        if this.scrollbar_hovered != *hovered {
-                            this.scrollbar_hovered = *hovered;
-                            cx.notify();
-                        }
-                    }))
-                    .on_mouse_down(MouseButton::Left, cx.listener(Self::grab_scrollbar))
-                    .on_mouse_move(cx.listener(Self::drag_scrollbar))
-                    .on_mouse_up(MouseButton::Left, cx.listener(Self::end_scrollbar_drag))
-                    .on_mouse_up_out(MouseButton::Left, cx.listener(Self::end_scrollbar_drag))
                     .when(thumb.is_some(), |el| {
                         el.child(
                             // Track: only lit while the scrollbar is expanded.
@@ -390,6 +538,8 @@ impl FluentCastApp {
 
 #[cfg(test)]
 mod tests {
+    use gpui::size;
+
     use super::*;
 
     /// Steps `scroll` at `fps` until it comes to rest, returning the offsets
@@ -529,5 +679,177 @@ mod tests {
         assert_eq!(scroll_offset_for_thumb(-40.0, viewport, max), 0.0);
         assert_eq!(scroll_offset_for_thumb(4000.0, viewport, max), max);
         assert_eq!(scroll_offset_for_thumb(40.0, viewport, 0.0), 0.0);
+    }
+
+    /// A 372px-wide scroll area 500px tall, set 36px below the top of the
+    /// window like the Settings one, under the titlebar.
+    fn scroll_area() -> Bounds<Pixels> {
+        Bounds::new(point(px(0.0), px(36.0)), size(px(372.0), px(500.0)))
+    }
+
+    #[test]
+    fn lane_is_the_right_edge_of_the_scroll_area() {
+        let area = scroll_area();
+        let on_lane_at = |x: f32, y: f32| on_lane(point(px(x), px(y)), area);
+        assert!(on_lane_at(372.0 - 1.0, 100.0));
+        assert!(on_lane_at(372.0 - SCROLLBAR_WIDTH, 100.0));
+        // The px before the lane is a card's.
+        assert!(!on_lane_at(372.0 - SCROLLBAR_WIDTH - 1.0, 100.0));
+        // Above the area is the titlebar, below it the footer.
+        assert!(!on_lane_at(372.0 - 1.0, 35.0));
+        assert!(!on_lane_at(372.0 - 1.0, 536.0));
+    }
+
+    #[test]
+    fn lane_press_grabs_the_thumb_or_pages_the_track() {
+        // A 500px viewport on 1500px of content: a third of the track is thumb.
+        let area = scroll_area();
+        let (max, end) = (1000.0, area.right() - px(5.0));
+        let press_at = |y: f32, offset: f32| {
+            press_on_lane(point(end, area.origin.y + px(y)), area, offset, max)
+        };
+
+        assert_eq!(press_at(40.0, 0.0), LanePress::Thumb { grab: 40.0 });
+        // Below the thumb, which spans 0..=167px: page down one viewport.
+        assert_eq!(press_at(400.0, 0.0), LanePress::Track { delta: 500.0 });
+        // Above it, at the end of the content: page up.
+        assert_eq!(press_at(10.0, max), LanePress::Track { delta: -500.0 });
+
+        // Over a card, on the titlebar or below the area is another element's.
+        assert_eq!(
+            press_on_lane(point(px(200.0), px(100.0)), area, 0.0, max),
+            LanePress::None
+        );
+        assert_eq!(
+            press_on_lane(point(end, px(10.0)), area, 0.0, max),
+            LanePress::None
+        );
+        // Content that fits has nothing to grab.
+        assert_eq!(
+            press_on_lane(point(end, area.origin.y + px(40.0)), area, 0.0, 0.0),
+            LanePress::None
+        );
+    }
+
+    #[test]
+    fn thumb_drag_follows_the_pointer_wherever_it_goes() {
+        let area = scroll_area();
+        let max = 1000.0;
+        let mut drag = ThumbDrag::default();
+        let start = point(area.right() - px(5.0), area.origin.y + px(40.0));
+        let LanePress::Thumb { grab } = press_on_lane(start, area, 0.0, max) else {
+            panic!("the thumb starts at the top of the track");
+        };
+        drag.start(grab);
+        assert!(drag.is_active());
+
+        // Pulled 200px down the lane: the point it was grabbed at stays under
+        // the pointer.
+        let pulled = point(area.right() - px(5.0), area.origin.y + px(240.0));
+        let DragMove::At(offset) = drag.pointer_moved(true, pulled, area, max) else {
+            panic!("a drag is under way");
+        };
+        let thumb = scroll_thumb(500.0, offset, max).expect("overflowing");
+        assert!((thumb.top - 200.0).abs() < 1e-3, "thumb top {}", thumb.top);
+
+        // Drifting sideways neither stalls nor ends it. Over a card, off the
+        // left of the window, far to the right of it: only the height counts.
+        for x in [200.0, -60.0, 900.0] {
+            assert_eq!(
+                drag.pointer_moved(true, point(px(x), pulled.y), area, max),
+                DragMove::At(offset)
+            );
+        }
+        assert!(drag.is_active());
+
+        // Carried past either end of the track, the thumb waits at that end.
+        assert_eq!(
+            drag.pointer_moved(true, point(px(-60.0), px(-400.0)), area, max),
+            DragMove::At(0.0)
+        );
+        assert_eq!(
+            drag.pointer_moved(true, point(px(900.0), px(9000.0)), area, max),
+            DragMove::At(max)
+        );
+    }
+
+    #[test]
+    fn thumb_drag_ends_on_release_and_stays_ended() {
+        let area = scroll_area();
+        let over_a_card = point(px(200.0), area.origin.y + px(240.0));
+        let mut drag = ThumbDrag::default();
+        drag.start(40.0);
+        assert!(matches!(
+            drag.pointer_moved(true, over_a_card, area, 1000.0),
+            DragMove::At(_)
+        ));
+
+        // Released over the card, far from the lane.
+        assert!(drag.end());
+        assert!(!drag.is_active());
+        // The pointer moving on, the button down again or not, drags
+        // nothing...
+        assert_eq!(
+            drag.pointer_moved(true, over_a_card, area, 1000.0),
+            DragMove::Idle
+        );
+        // ...and no drag is left to end.
+        assert!(!drag.end());
+    }
+
+    #[test]
+    fn thumb_drag_recovers_when_the_release_goes_unseen() {
+        // Released over another window, which took the pointer with it: no
+        // mouse-up reaches the scrollbar, and the pointer comes back with the
+        // button up.
+        let area = scroll_area();
+        let back_on_the_lane = point(area.right() - px(5.0), area.origin.y + px(120.0));
+        let mut drag = ThumbDrag::default();
+        drag.start(40.0);
+        assert!(matches!(
+            drag.pointer_moved(true, back_on_the_lane, area, 1000.0),
+            DragMove::At(_)
+        ));
+        assert_eq!(
+            drag.pointer_moved(false, back_on_the_lane, area, 1000.0),
+            DragMove::Released
+        );
+        assert!(!drag.is_active(), "the scrollbar can hide again");
+        // The thumb is not picked up again without a press on the lane.
+        assert_eq!(
+            drag.pointer_moved(true, back_on_the_lane, area, 1000.0),
+            DragMove::Idle
+        );
+
+        // A drag whose content comes to fit under it (the window grew) has no
+        // thumb left to carry, and ends as well.
+        drag.start(40.0);
+        assert_eq!(
+            drag.pointer_moved(true, back_on_the_lane, area, 0.0),
+            DragMove::Released
+        );
+        assert!(!drag.is_active());
+    }
+
+    #[test]
+    fn thumb_drag_ends_on_leaving_settings_or_losing_the_window() {
+        let mut drag = ThumbDrag::default();
+        drag.start(40.0);
+        assert!(!drag.retain(Page::Settings, true));
+        assert!(
+            drag.is_active(),
+            "nothing changes while Settings shows in the active window"
+        );
+
+        // Escape leaves Settings: the scrollbar is gone, and so is its drag.
+        assert!(drag.retain(Page::Main, true));
+        assert!(!drag.is_active());
+
+        // Switched away mid-drag: the release lands in another window, so the
+        // drag ends at once.
+        drag.start(40.0);
+        assert!(drag.retain(Page::Settings, false));
+        assert!(!drag.is_active());
+        assert!(!drag.retain(Page::Settings, false), "nothing left to end");
     }
 }
